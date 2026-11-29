@@ -7,21 +7,20 @@ object LightsBot {
 
 	data class Result(
 		val pattern: Pattern,
-		val status: String,          
+		val status: String,
 		val primitivesUsed: List<String>,
 	)
 
-	/** Main entry. Returns null only if the prompt is empty / unusable. */
+	/** Main entry. Returns null only if the prompt is empty. */
 	fun run(
 		prompt: String,
 		gridWidth: Int = 8,
 		gridHeight: Int = 8,
-		context: Context? = null,   // optional notes
+		context: Context? = null,
 	): Result? {
 		val clean = prompt.trim()
 		if (clean.isEmpty()) return null
 
-		// saved notes
 		if (context != null) {
 			val note = BotNoteStore.match(context, clean)
 			if (note != null) {
@@ -33,41 +32,36 @@ object LightsBot {
 			}
 		}
 
-		// parse prompt
 		val plan = PhraseParser.parse(clean)
+		val pieces = plan.map { step ->
+			step to PrimitiveCodegen.generate(step, gridWidth, gridHeight)
+		}.filter { it.second.keyframes.isNotEmpty() }
 
-		// codegen + merge
-		val keyframes = ArrayList<Keyframe>()
-		val used = ArrayList<String>()
-		var tCursor = 0f
-
-		for (step in plan) {
-			val piece = PrimitiveCodegen.generate(step, gridWidth, gridHeight)
-			if (piece.keyframes.isEmpty()) continue
-			
-			val localMax = piece.keyframes.maxOfOrNull { it.t } ?: 0f
-			for (k in piece.keyframes) {
-				keyframes += Keyframe(
-					t = (tCursor + k.t * (1f - tCursor)).coerceIn(0f, 1f),
-					x = k.x,
-					y = k.y,
-					on = k.on,
-					velocity = k.velocity,
-				)
-			}
-			used += step.name
-			tCursor = (tCursor + localMax * 0.85f).coerceAtMost(0.95f)
-		}
-
-		if (keyframes.isEmpty()) {
-			// fallback
+		if (pieces.isEmpty()) {
 			val fallback = BuiltInPatterns.flash(gridWidth, gridHeight)
-			return Result(fallback, "Pattern: flash", listOf("flash"))
+			return Result(fallback, "No match, used flash", listOf("flash"))
 		}
 
-		val name = used.joinToString("_").ifBlank { "pattern" }
-		val pattern = Pattern(name, keyframes)
-		val status = "Pattern: " + used.joinToString(" + ")
-		return Result(pattern, status, used)
+		val keyframes = ArrayList<Keyframe>()
+		val slice = 1f / pieces.size
+		pieces.forEachIndexed { index, (_, piece) ->
+			val start = index * slice
+			for (k in piece.keyframes) {
+				keyframes += k.copy(t = (start + k.t * slice).coerceIn(0f, 1f))
+			}
+		}
+		keyframes.sortBy { it.t }
+
+		val used = pieces.map { it.first.name }
+		val color = pieces.firstNotNullOfOrNull { it.first.params["colorName"] }
+		val names = used.joinToString(" + ")
+		val status = if (color != null) "$color $names" else names
+		val guessed = plan.size == 1 && plan[0].name == "flash" &&
+			!clean.lowercase().let { it.contains("flash") || it.contains("blink") || it.contains("strobe") }
+		return Result(
+			pattern = Pattern(used.joinToString("_"), keyframes),
+			status = if (guessed) "No match, used flash" else "Pattern: $status",
+			primitivesUsed = used,
+		)
 	}
-} 
+}

@@ -27,7 +27,7 @@
 			android:layout_width="0dp"
 			android:layout_height="40dp"
 			android:layout_weight="1"
-			android:hint="bloom, cascade, whip…"
+			android:hint="red cascade, blue wipe, sparkle"
 			android:inputType="text"
 			android:imeOptions="actionGo"
 			android:textColor="#EEEEEE"
