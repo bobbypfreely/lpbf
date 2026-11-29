@@ -37,6 +37,16 @@ object AlsInfo {
 		val warped: Boolean?,
 	)
 
+	data class MidiNote(
+		val pitch: Int,
+		val velocity: Int,
+		val beat: Double,
+		val durationBeats: Double,
+		val arrangementBeat: Double,
+		val buttonX: Int?,
+		val buttonY: Int?,
+	)
+
 	data class MidiClip(
 		val track: String,
 		val name: String,
@@ -44,7 +54,7 @@ object AlsInfo {
 		val startBeat: Double,
 		val endBeat: Double,
 		val lengthBeats: Double,
-		val notes: Int,
+		val notes: List<MidiNote>,
 	)
 
 	data class Track(val name: String, val type: String, val id: String)
@@ -148,6 +158,29 @@ object AlsInfo {
 		var locatorTime: Double? = null
 		var locatorName: String? = null
 		var inLocator = false
+		var keyPitch: Int? = null
+		data class PendingNote(val beat: Double, val durationBeats: Double, val velocity: Int, val pitch: Int?)
+		val keyNotes = ArrayList<PendingNote>()
+		val clipNotes = ArrayList<MidiNote>()
+
+		fun flushKey() {
+			val start = clipStart ?: 0.0
+			for (raw in keyNotes) {
+				val pitch = raw.pitch ?: keyPitch ?: -1
+				val pad = padFor(pitch)
+				clipNotes += MidiNote(
+					pitch = pitch,
+					velocity = raw.velocity,
+					beat = raw.beat,
+					durationBeats = raw.durationBeats,
+					arrangementBeat = clipTime + (raw.beat - start),
+					buttonX = pad?.first,
+					buttonY = pad?.second,
+				)
+			}
+			keyNotes.clear()
+			keyPitch = null
+		}
 
 		fun finishClip() {
 			val kind = clipKind ?: return
@@ -186,8 +219,9 @@ object AlsInfo {
 					startBeat = start,
 					endBeat = end,
 					lengthBeats = length,
-					notes = noteCount,
+					notes = clipNotes.toList(),
 				)
+				clipNotes.clear()
 			}
 			clipKind = null
 		}
@@ -266,6 +300,9 @@ object AlsInfo {
 								sampleEnd = null
 								warped = null
 								noteCount = 0
+								keyNotes.clear()
+								keyPitch = null
+								clipNotes.clear()
 								pathParts.clear()
 								fileName = null
 								relativeValue = null
@@ -300,7 +337,17 @@ object AlsInfo {
 								val dir = attr(reader, "Dir")
 								if (!dir.isNullOrBlank()) pathParts.add(dir)
 							}
-							"MidiNoteEvent" -> if (clipKind == "midi") noteCount++
+							"MidiKey" -> if (clipKind == "midi" && value != null) {
+								keyPitch = value.toIntOrNull()
+							}
+							"MidiNoteEvent" -> if (clipKind == "midi" && attr(reader, "IsEnabled") != "false") {
+								val beat = timeAttr?.toDoubleOrNull() ?: 0.0
+								val duration = attr(reader, "Duration")?.toDoubleOrNull() ?: 0.0
+								val velocity = attr(reader, "Velocity")?.toIntOrNull() ?: 0
+								val stamped = attr(reader, "Note")?.toIntOrNull()
+									?: attr(reader, "MidiNote")?.toIntOrNull()
+								keyNotes += PendingNote(beat, duration, velocity, stamped ?: keyPitch)
+							}
 							"Locator" -> {
 								inLocator = true
 								locatorTime = null
@@ -319,7 +366,11 @@ object AlsInfo {
 								captureTrackName = false
 								trackName = null
 							}
-							"AudioClip", "MidiClip" -> if (stack.size == clipDepth) finishClip()
+							"AudioClip", "MidiClip" -> if (stack.size == clipDepth) {
+								flushKey()
+								finishClip()
+							}
+							"KeyTrack" -> if (clipKind == "midi") flushKey()
 							"FileRef" -> if (stack.size == fileDepth) inFileRef = false
 							"Locator" -> if (inLocator) {
 								locators += Locator(locatorName ?: "", locatorTime ?: 0.0)
@@ -368,6 +419,19 @@ object AlsInfo {
 			midiClips = midi.sortedBy { it.arrangementBeat },
 			warnings = warnings,
 		)
+	}
+
+	/** C4 / note 60 is the bottom-left pad. Null outside 60..123. */
+	private fun padFor(note: Int): Pair<Int, Int>? {
+		if (note !in 60..123) return null
+		val index = note - 60
+		val bank = index / 16
+		val within = index % 16
+		val col = within % 4
+		val row = within / 4
+		val originX = if (bank >= 2) 4 else 0
+		val originY = if (bank == 1 || bank == 3) 4 else 0
+		return (originX + col) to (originY + row)
 	}
 
 	private fun parent(stack: List<String>): String? =
@@ -447,9 +511,20 @@ object AlsInfo {
 			sb.append("\"arrangementBeat\": ${n(c.arrangementBeat)}, ")
 			sb.append("\"startBeat\": ${n(c.startBeat)}, ")
 			sb.append("\"endBeat\": ${n(c.endBeat)}, ")
-			sb.append("\"lengthBeats\": ${n(c.lengthBeats)}, ")
-			sb.append("\"notes\": ${c.notes}")
-			sb.append("}")
+			sb.append("\"lengthBeats\": ${n(c.lengthBeats)}, \"notes\": [")
+			c.notes.forEachIndexed { ni, note ->
+				val ms = report.bpm?.let { note.durationBeats * 60000.0 / it }
+				if (ni > 0) sb.append(", ")
+				sb.append("{\"pitch\": ${note.pitch}, ")
+				sb.append("\"velocity\": ${note.velocity}, ")
+				sb.append("\"beat\": ${n(note.beat)}, ")
+				sb.append("\"durationBeats\": ${n(note.durationBeats)}, ")
+				sb.append("\"durationMs\": ${ms?.let { n(it) } ?: "null"}, ")
+				sb.append("\"arrangementBeat\": ${n(note.arrangementBeat)}, ")
+				sb.append("\"buttonX\": ${note.buttonX ?: "null"}, ")
+				sb.append("\"buttonY\": ${note.buttonY ?: "null"}}")
+			}
+			sb.append("]}")
 			sb.append(if (i == report.midiClips.lastIndex) "\n" else ",\n")
 		}
 		sb.append("  ],\n")
