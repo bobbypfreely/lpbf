@@ -377,11 +377,10 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 		popup.menu.add(0, 3, 2, "Import pack (zip)")
 		popup.menu.add(0, 4, 3, "Import folder")
 		popup.menu.add(0, 5, 4, "Import pre-cut clips")
-		popup.menu.add(0, 6, 5, "Import Ableton project")
-		val soon = SpannableString("Play Ableton project (coming very soon)")
+		val soon = SpannableString("Import Ableton project (coming very soon)")
 		soon.setSpan(ForegroundColorSpan(0xFF666677.toInt()), 0, soon.length, 0)
-		popup.menu.add(0, 8, 6, soon).isEnabled = false
-		popup.menu.add(0, 7, 7, "Exit")
+		popup.menu.add(0, 6, 5, soon).isEnabled = false
+		popup.menu.add(0, 7, 6, "Exit")
 		popup.setOnMenuItemClickListener { item ->
 			when (item.itemId) {
 				1 -> pickAudio.launch(arrayOf("audio/*"))
@@ -389,7 +388,6 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 				3 -> pickUnipack.launch(arrayOf("application/zip", "application/x-zip-compressed", "*/*"))
 				4 -> pickUnipackFolder.launch(null)
 				5 -> pickPreCutTracks.launch(arrayOf("audio/*"))
-				6 -> pickAbletonProject.launch(null)
 				7 -> activity?.finish()
 			}
 			true
