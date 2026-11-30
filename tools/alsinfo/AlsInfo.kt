@@ -94,6 +94,10 @@ object AlsInfo {
 		out.writeText(json)
 		println(json)
 		System.err.println("Wrote ${out.absolutePath}")
+		val pack = File(input.parentFile, input.nameWithoutExtension + ".unipack.zip")
+		val wrote = writeUnipack(report, pack)
+		if (wrote) System.err.println("Wrote ${pack.absolutePath}")
+		else System.err.println("No mapped MIDI notes, so no unipack was written")
 	}
 
 	fun resolveAls(path: File): File? {
@@ -460,6 +464,136 @@ object AlsInfo {
 		val b1 = raw.read()
 		raw.reset()
 		return if (b0 == 0x1f && b1 == 0x8b) GZIPInputStream(raw) else raw
+	}
+
+	/**
+	 * One MIDI clip is one button. The notes inside it are that button's light show.
+	 * Pitch 60 is the bottom-left pad. A second clip that wants the same pad
+	 * moves to the next free pad so every show can be pressed.
+	 */
+	fun writeUnipack(report: Report, dest: File): Boolean {
+		val bpm = report.bpm ?: 120.0
+		val taken = HashSet<String>()
+		data class Show(val name: String, val x: Int, val y: Int, val startBeat: Double, val script: String, val lengthMs: Int)
+		val shows = ArrayList<Show>()
+		for (clip in report.midiClips.sortedBy { it.arrangementBeat }) {
+			val notes = clip.notes.filter { it.buttonX != null && it.buttonY != null && it.velocity > 0 }
+				.sortedBy { it.beat }
+			if (notes.isEmpty()) continue
+			val first = notes.first()
+			var x = first.buttonX!!
+			var y = first.buttonY!!
+			if (!taken.add("$x,$y")) {
+				val free = nextFreePad(taken) ?: continue
+				System.err.println("Clip \"${clip.name}\" wanted pad ${x},${y} which is taken. Placed at ${free.first},${free.second}.")
+				x = free.first
+				y = free.second
+				taken.add("$x,$y")
+			}
+			val script = scriptFor(notes, bpm)
+			val lengthMs = ((clip.lengthBeats.coerceAtLeast(0.25)) * 60000.0 / bpm).toInt().coerceAtLeast(100)
+			shows += Show(clip.name.ifBlank { clip.track }, x, y, clip.arrangementBeat, script, lengthMs)
+		}
+		if (shows.isEmpty()) return false
+
+		dest.outputStream().use { raw ->
+			java.util.zip.ZipOutputStream(raw).use { zip ->
+				fun put(path: String, text: String) {
+					zip.putNextEntry(java.util.zip.ZipEntry(path))
+					zip.write(text.toByteArray(Charsets.UTF_8))
+					zip.closeEntry()
+				}
+				val title = report.fileName.removeSuffix(".als")
+				put("info", "\ntitle=$title\nproducerName=LPBF\nbuttonX=8\nbuttonY=8\nchain=1\nsquareButton=true\n")
+				val keySound = StringBuilder("\n")
+				val auto = StringBuilder("\nchain 1\n")
+				var clockBeat = 0.0
+				shows.forEachIndexed { i, show ->
+					val file = "%03d.wav".format(i + 1)
+					keySound.append("1 ").append(show.x + 1).append(' ').append(show.y + 1).append(' ').append(file).append('\n')
+					val gapMs = ((show.startBeat - clockBeat) * 60000.0 / bpm).toInt().coerceAtLeast(0)
+					if (gapMs > 0) auto.append("delay ").append(gapMs).append('\n')
+					auto.append("on ").append(show.x + 1).append(' ').append(show.y + 1).append('\n')
+					clockBeat = show.startBeat
+				}
+				put("keySound", keySound.toString())
+				put("autoPlay", auto.toString())
+				shows.forEachIndexed { i, show ->
+					val ledName = "1 ${show.x + 1} ${show.y + 1} 1"
+					put("keyLed/$ledName", "\n" + show.script)
+					val wavPath = "sounds/%03d.wav".format(i + 1)
+					zip.putNextEntry(java.util.zip.ZipEntry(wavPath))
+					zip.write(silentWav(show.lengthMs))
+					zip.closeEntry()
+				}
+			}
+		}
+		return true
+	}
+
+	private fun nextFreePad(taken: Set<String>): Pair<Int, Int>? {
+		for (y in 0 until 8) for (x in 0 until 8) {
+			if ("$x,$y" !in taken) return x to y
+		}
+		return null
+	}
+
+	private fun scriptFor(notes: List<MidiNote>, bpm: Double): String {
+		data class Ev(val t: Int, val on: Boolean, val x: Int, val y: Int, val velocity: Int)
+		val events = ArrayList<Ev>()
+		for (note in notes) {
+			val x = note.buttonX ?: continue
+			val y = note.buttonY ?: continue
+			val on = (note.beat * 60000.0 / bpm).toInt().coerceAtLeast(0)
+			val off = on + (note.durationBeats * 60000.0 / bpm).toInt().coerceAtLeast(1)
+			val velocity = note.velocity.coerceIn(1, 127)
+			events += Ev(on, true, x, y, velocity)
+			events += Ev(off, false, x, y, velocity)
+		}
+		events.sortWith(compareBy<Ev> { it.t }.thenBy { if (it.on) 1 else 0 })
+		val sb = StringBuilder()
+		var cursor = 0
+		for (event in events) {
+			val gap = event.t - cursor
+			if (gap > 0) sb.append("d ").append(gap).append('\n')
+			cursor = event.t
+			val col = event.x + 1
+			val row = event.y + 1
+			if (event.on) {
+				sb.append("o ").append(col).append(' ').append(row).append(' ')
+					.append(event.velocity.toString(16)).append(' ').append(event.velocity).append('\n')
+			} else {
+				sb.append("f ").append(col).append(' ').append(row).append('\n')
+			}
+		}
+		return sb.toString()
+	}
+
+	private fun silentWav(durationMs: Int): ByteArray {
+		val rate = 22050
+		val samples = (rate * (durationMs.coerceAtLeast(100) / 1000.0)).toInt().coerceAtLeast(rate / 10)
+		val dataBytes = samples * 2
+		val out = ByteArray(44 + dataBytes)
+		fun str(at: Int, s: String) { for (i in s.indices) out[at + i] = s[i].code.toByte() }
+		fun le32(at: Int, v: Int) {
+			out[at] = v.toByte(); out[at + 1] = (v shr 8).toByte()
+			out[at + 2] = (v shr 16).toByte(); out[at + 3] = (v shr 24).toByte()
+		}
+		fun le16(at: Int, v: Int) { out[at] = v.toByte(); out[at + 1] = (v shr 8).toByte() }
+		str(0, "RIFF")
+		le32(4, 36 + dataBytes)
+		str(8, "WAVE")
+		str(12, "fmt ")
+		le32(16, 16)
+		le16(20, 1)
+		le16(22, 1)
+		le32(24, rate)
+		le32(28, rate * 2)
+		le16(32, 2)
+		le16(34, 16)
+		str(36, "data")
+		le32(40, dataBytes)
+		return out
 	}
 
 	fun toJson(report: Report): String {
