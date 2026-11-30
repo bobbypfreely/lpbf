@@ -29,6 +29,7 @@ object PhraseParser {
 
 		fun add(name: String, phrase: String) {
 			val around = window(p, phrase)
+			val dir = directionIn(around) ?: fallbackDir
 			val color = colorIn(around) ?: fallbackColor
 			val params = LinkedHashMap<String, String>()
 			if (dir != null) params["dir"] = dir
