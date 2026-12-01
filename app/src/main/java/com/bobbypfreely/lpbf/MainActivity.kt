@@ -388,6 +388,15 @@ class MainActivity : AppCompatActivity() {
 		}
 	}
 
+	fun setLedScriptOpen(open: Boolean) {
+		if (!::ledEditor.isInitialized) return
+		ledEditor.visibility = if (open) View.VISIBLE else View.GONE
+		if (open) {
+			val text = viewModel.keyLedDraft.value
+			if (!text.isNullOrEmpty()) ledEditor.setText(text)
+		}
+	}
+
 	private fun ensureLightshowFragment() {
 		if (supportFragmentManager.findFragmentByTag("lightshow") == null) {
 			supportFragmentManager.beginTransaction()
@@ -415,7 +424,6 @@ class MainActivity : AppCompatActivity() {
 		soundSummary?.text = if (soundLines.isEmpty()) "(no mappings yet)" else soundLines.joinToString("\n")
 		findViewById<TextView?>(R.id.ledFolderSummary)?.text = if (ledLines.isEmpty()) "(no LED patterns yet)" else ledLines.joinToString("\n")
 		soundEditor.setText(soundLines.joinToString("\n"))
-		ledEditor.setText(ledLines.joinToString("\n"))
 		soundSummary?.setOnClickListener {
 			if (soundLines.isEmpty()) return@setOnClickListener
 			if (!bottomOpen) setBottomOpen(true)

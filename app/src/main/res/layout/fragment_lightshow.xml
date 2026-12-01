@@ -46,6 +46,22 @@
 			android:minWidth="56dp" />
 	</LinearLayout>
 
+	<LinearLayout
+		android:id="@+id/lightshowPresetRow"
+		android:layout_width="match_parent"
+		android:layout_height="wrap_content"
+		android:layout_marginTop="4dp"
+		android:gravity="center_vertical"
+		android:orientation="horizontal" />
+
+	<LinearLayout
+		android:id="@+id/lightshowTimeRow"
+		android:layout_width="match_parent"
+		android:layout_height="wrap_content"
+		android:layout_marginTop="4dp"
+		android:orientation="horizontal"
+		android:visibility="gone" />
+
 	<TextView
 		android:id="@+id/lightshowRowLabel"
 		android:layout_width="match_parent"

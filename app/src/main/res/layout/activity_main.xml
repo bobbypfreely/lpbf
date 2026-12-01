@@ -187,7 +187,7 @@
 		<ScrollView android:id="@+id/ledListScroll" android:layout_width="match_parent" android:layout_height="80dp" android:background="#0A0A12">
 			<TextView android:id="@+id/ledFolderSummary" android:layout_width="match_parent" android:layout_height="wrap_content" android:padding="8dp" android:text="(no LED patterns yet)" android:textColor="#A0A0CC" android:textSize="12sp" android:fontFamily="monospace" />
 		</ScrollView>
-		<EditText android:id="@+id/ledEditor" android:layout_width="match_parent" android:layout_height="72dp" android:layout_marginTop="4dp" android:background="#0A0A12" android:gravity="top|start" android:hint="LED list" android:textColor="#CCE0FF" android:textColorHint="#445566" android:padding="8dp" android:textSize="12sp" android:fontFamily="monospace" android:inputType="textMultiLine" />
+		<EditText android:id="@+id/ledEditor" android:layout_width="match_parent" android:layout_height="72dp" android:layout_marginTop="4dp" android:background="#0A0A12" android:gravity="top|start" android:hint="LED list" android:textColor="#CCE0FF" android:textColorHint="#445566" android:padding="8dp" android:textSize="12sp" android:fontFamily="monospace" android:inputType="textMultiLine" android:visibility="gone" />
 	</LinearLayout>
 
 	<LinearLayout android:id="@+id/rightDrawer" android:layout_width="240dp" android:layout_height="match_parent" android:layout_gravity="end" android:orientation="vertical" android:background="#12121C" android:elevation="16dp" android:visibility="gone" android:padding="12dp" android:clickable="true" android:focusable="true">

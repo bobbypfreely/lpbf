@@ -7,15 +7,18 @@ import android.os.Handler
 import android.os.Looper
 import android.view.View
 import android.view.inputmethod.EditorInfo
+import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.Spinner
 import android.widget.TextView
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.activityViewModels
 import com.bobbypfreely.lpbf.MainActivity
 import com.bobbypfreely.lpbf.R
 import com.bobbypfreely.lpbf.audio.AudioPlaybackController
+import com.bobbypfreely.lpbf.lightshow.BuiltInPatterns
 import com.bobbypfreely.lpbf.lightshow.Keyframe
 import com.bobbypfreely.lpbf.lightshow.LightsBot
 import com.bobbypfreely.lpbf.lightshow.LightshowColorWheel
@@ -39,6 +42,15 @@ class LightshowFragment : Fragment(R.layout.fragment_lightshow) {
 	private lateinit var botGo: Button
 
 	private val hardwareButtons = mutableListOf<Button>()
+	private lateinit var presetRow: LinearLayout
+	private lateinit var timeRow: LinearLayout
+	private lateinit var presetSpinner: Spinner
+
+	private val stepChoices = intArrayOf(100, 250, 500)
+	private var stepMs = 250
+	private var presetSpeed = 1
+	private var scriptOpen = false
+	private val presetPatterns = ArrayList<Pattern>()
 	private val previewHandler = Handler(Looper.getMainLooper())
 
 	private val FIXED_DURATION_MS = 200
@@ -74,6 +86,10 @@ class LightshowFragment : Fragment(R.layout.fragment_lightshow) {
 		grid = view.findViewById(R.id.lightshowGrid)
 		botPrompt = view.findViewById(R.id.lightshowBotPrompt)
 		botGo = view.findViewById(R.id.lightshowBotGo)
+		presetRow = view.findViewById(R.id.lightshowPresetRow)
+		timeRow = view.findViewById(R.id.lightshowTimeRow)
+		buildPresetRow()
+		buildTimeRow()
 
 		buildHardwareButtonRow()
 
@@ -103,8 +119,11 @@ class LightshowFragment : Fragment(R.layout.fragment_lightshow) {
 		viewModel.lightshowEditorEpoch.observe(viewLifecycleOwner) {
 			val sel = viewModel.selectedLightshowSegment.value
 			if (sel != null) {
+				val keep = selectedStartMs
 				loadedForSegment = null
 				onSelectionChanged(sel)
+				selectedStartMs = keep
+				refresh()
 			}
 		}
 
@@ -129,6 +148,99 @@ class LightshowFragment : Fragment(R.layout.fragment_lightshow) {
 		super.onPause()
 	}
 
+	private fun buildPresetRow() {
+		presetRow.removeAllViews()
+		presetPatterns.clear()
+		presetPatterns.addAll(BuiltInPatterns.all())
+		presetSpinner = Spinner(requireContext()).apply {
+			layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+			adapter = ArrayAdapter(
+				requireContext(),
+				android.R.layout.simple_spinner_dropdown_item,
+				presetPatterns.map { it.name },
+			)
+		}
+		presetRow.addView(presetSpinner)
+		presetRow.addView(smallButton("Add") { chainSelectedPreset() })
+		for (speed in intArrayOf(1, 2, 5)) {
+			presetRow.addView(smallButton("${speed}x") {
+				presetSpeed = speed
+				statusText.text = "Preset speed ${speed}x"
+			})
+		}
+	}
+
+	private fun buildTimeRow() {
+		timeRow.removeAllViews()
+		for (ms in stepChoices) {
+			timeRow.addView(smallButton("${ms}") {
+				stepMs = ms
+				statusText.text = "This moment lasts ${ms}ms"
+			})
+		}
+		timeRow.addView(smallButton("Add time") { addTime() })
+		timeRow.addView(smallButton("Script") {
+			scriptOpen = !scriptOpen
+			(activity as? MainActivity)?.setLedScriptOpen(scriptOpen)
+		})
+	}
+
+	private fun smallButton(label: String, onClick: () -> Unit): Button {
+		return Button(requireContext()).apply {
+			text = label
+			textSize = 10f
+			setPadding(4, 0, 4, 0)
+			layoutParams = LinearLayout.LayoutParams(
+				LinearLayout.LayoutParams.WRAP_CONTENT,
+				(36 * resources.displayMetrics.density).toInt(),
+			)
+			setOnClickListener { onClick() }
+		}
+	}
+
+	private fun chainSelectedPreset() {
+		val index = presetSpinner.selectedItemPosition
+		val pattern = presetPatterns.getOrNull(index) ?: return
+		val segmentIndex = viewModel.selectedLightshowSegment.value
+		if (segmentIndex == null) {
+			statusText.text = "Select a button first."
+			return
+		}
+		val session = viewModel.markingSession.value ?: return
+		val duration = (stepMs * 8 / presetSpeed).coerceAtLeast(40)
+		val start = events.maxOfOrNull { it.startMs + it.durationMs } ?: 0
+		val velocity = viewModel.currentColorVelocity().coerceIn(1, 127)
+		val ons = pattern.keyframes.filter { it.on }
+		for (on in ons) {
+			val offT = pattern.keyframes.firstOrNull { !it.on && it.x == on.x && it.y == on.y && it.t >= on.t }?.t
+				?: (on.t + 0.1f).coerceAtMost(1f)
+			val at = start + (on.t * duration).toInt()
+			val hold = ((offT - on.t) * duration).toInt().coerceAtLeast(20)
+			events.add(EditEvent(on.x, on.y, velocity, at, hold))
+		}
+		events.sortBy { it.startMs }
+		selectedStartMs = start
+		val previous = session.segment(segmentIndex).lightPattern?.name?.takeIf { it.isNotBlank() }.orEmpty()
+		val name = if (previous.isBlank() || previous.startsWith("cut")) pattern.name
+		else "$previous+${pattern.name}"
+		savePattern(staySelected = true, nameOverride = name)
+		statusText.text = "Added ${pattern.name} at ${presetSpeed}x in color $velocity"
+		refresh()
+	}
+
+	private fun addTime() {
+		if (viewModel.selectedLightshowSegment.value == null) {
+			statusText.text = "Select a button first."
+			return
+		}
+		val at = selectedStartMs ?: 0
+		events.filter { it.startMs == at }.forEach { it.durationMs = stepMs }
+		selectedStartMs = at + stepMs
+		savePattern(staySelected = true)
+		statusText.text = "Next moment at ${selectedStartMs}ms"
+		refresh()
+	}
+
 	private fun buildHardwareButtonRow() {
 		buttonRow.removeAllViews()
 		hardwareButtons.clear()
@@ -143,8 +255,7 @@ class LightshowFragment : Fragment(R.layout.fragment_lightshow) {
 				setOnClickListener {
 					if (viewModel.selectedLightshowSegment.value != null) {
 						viewModel.setColorHueSlot(slot)
-						val vel = viewModel.currentColorVelocity()
-						promptApplyVelocityToTimeGroup(vel)
+						recolorCurrentMoment(viewModel.currentColorVelocity())
 					} else {
 						viewModel.setCurrentChain(slot)
 					}
@@ -155,35 +266,20 @@ class LightshowFragment : Fragment(R.layout.fragment_lightshow) {
 		}
 	}
 
-	/**
-	 * Apply [velocity] to every event that starts at the selected time
-	 * (pads lighting together). Never rewrites the whole clip.
-	 */
-	private fun promptApplyVelocityToTimeGroup(velocity: Int) {
+	private fun recolorCurrentMoment(velocity: Int) {
 		val groupMs = selectedStartMs
 		if (groupMs == null) {
-			viewModel.logDebug("Pick an event first, then a color — velocity applies to that time only")
-			statusText.text = "Tap an event, then a color to recolor that moment."
+			statusText.text = "Color ${velocity}. Tap pads, then Add time."
 			return
 		}
 		val group = events.filter { it.startMs == groupMs }
-		if (group.isEmpty()) return
-
-		val padList = group.joinToString(", ") { "(${it.x + 1},${it.y + 1})" }
-		AlertDialog.Builder(requireContext())
-			.setTitle("Velocity $velocity @ ${groupMs}ms")
-			.setMessage(
-				"Apply velocity $velocity to all ${group.size} pad(s) lighting at ${groupMs}ms?\n\n$padList\n\n" +
-					"(Only this moment — not the whole clip.)",
-			)
-			.setPositiveButton("Apply") { _, _ ->
-				group.forEach { it.velocity = velocity.coerceIn(1, 127) }
-				savePattern(staySelected = true)
-				refresh()
-				viewModel.logDebug("Velocity $velocity set on ${group.size} pad(s) at ${groupMs}ms")
-			}
-			.setNegativeButton("Cancel", null)
-			.show()
+		if (group.isEmpty()) {
+			statusText.text = "Color ${velocity}. Tap pads for this moment."
+			return
+		}
+		group.forEach { it.velocity = velocity.coerceIn(1, 127) }
+		savePattern(staySelected = true)
+		refresh()
 	}
 
 	private fun refreshHardwareButtonHighlight() {
@@ -206,7 +302,8 @@ class LightshowFragment : Fragment(R.layout.fragment_lightshow) {
 
 	private fun onSelectionChanged(segmentIndex: Int?) {
 		editControls.visibility = if (segmentIndex != null) View.VISIBLE else View.GONE
-		rowLabel.text = if (segmentIndex != null) "Color (applies to selected time):" else "Chain:"
+		timeRow.visibility = if (segmentIndex != null) View.VISIBLE else View.GONE
+		rowLabel.text = if (segmentIndex != null) "Color for this moment:" else "Chain:"
 
 		if (segmentIndex == null) {
 			loadedForSegment = null
@@ -256,11 +353,16 @@ class LightshowFragment : Fragment(R.layout.fragment_lightshow) {
 	}
 
 	private fun placeEvent(x: Int, y: Int, velocity: Int) {
+		if (viewModel.selectedLightshowSegment.value == null) return
 		val at = selectedStartMs ?: 0
-		events.add(EditEvent(x, y, velocity, at, FIXED_DURATION_MS))
-		events.sortBy { it.startMs }
 		selectedStartMs = at
-		viewModel.logDebug("Lightshow: pad ($x,$y) v=$velocity at ${at}ms")
+		val existing = events.indexOfFirst { it.x == x && it.y == y && it.startMs == at }
+		if (existing >= 0) {
+			events.removeAt(existing)
+		} else {
+			events.add(EditEvent(x, y, velocity.coerceIn(1, 127), at, stepMs))
+		}
+		events.sortBy { it.startMs }
 		savePattern(staySelected = true)
 		refresh()
 	}
@@ -396,7 +498,7 @@ class LightshowFragment : Fragment(R.layout.fragment_lightshow) {
 		statusText.text = result.status
 	}
 
-	private fun savePattern(staySelected: Boolean) {
+	private fun savePattern(staySelected: Boolean, nameOverride: String? = null) {
 		stopPreview()
 		val segmentIndex = viewModel.selectedLightshowSegment.value ?: return
 		val session = viewModel.markingSession.value ?: return
@@ -423,7 +525,9 @@ class LightshowFragment : Fragment(R.layout.fragment_lightshow) {
 				Keyframe(t = offT, x = ev.x, y = ev.y, on = false, velocity = 1),
 			)
 		}
-		val name = segment.lightPattern?.name?.takeIf { it.isNotBlank() } ?: "cut${segmentIndex + 1}"
+		val name = nameOverride?.takeIf { it.isNotBlank() }
+			?: segment.lightPattern?.name?.takeIf { it.isNotBlank() }
+			?: "cut${segmentIndex + 1}"
 		viewModel.assignLightPatternToSelected(Pattern(name = name, keyframes = keyframes))
 		if (!staySelected) {
 			viewModel.deselectLightshowSegment()
@@ -512,9 +616,16 @@ class LightshowFragment : Fragment(R.layout.fragment_lightshow) {
 		if (button != null) {
 			g.setPadHighlighted(button.x, button.y, Color.parseColor("#FFFFFF"))
 		}
+		val focus = selectedStartMs
 		events.forEach { ev ->
+			if (ev.startMs == focus) return@forEach
 			val argb = LaunchpadColor.ARGB.getOrElse(ev.velocity) { LaunchpadColor.ARGB[0] }.toInt()
 			g.setPadLit(ev.x, ev.y, argb)
+		}
+		events.filter { it.startMs == focus }.forEach { ev ->
+			val argb = LaunchpadColor.ARGB.getOrElse(ev.velocity) { LaunchpadColor.ARGB[0] }.toInt()
+			g.setPadLit(ev.x, ev.y, argb)
+			g.setPadHighlighted(ev.x, ev.y, Color.parseColor("#FFFFFF"))
 		}
 
 		eventListContainer.removeAllViews()
@@ -524,7 +635,7 @@ class LightshowFragment : Fragment(R.layout.fragment_lightshow) {
 					textSize = 11f
 					setPadding(6, 6, 6, 6)
 					setTextColor(Color.parseColor("#888888"))
-					text = "Empty — pick a PRESET on the right, or tap main pads to place lights."
+					text = "Tap pads. A lit pad turns off. Add time for the next moment. Presets chain on."
 				},
 			)
 			return
@@ -556,7 +667,7 @@ class LightshowFragment : Fragment(R.layout.fragment_lightshow) {
 					text = "(${ev.x + 1},${ev.y + 1})  v=${ev.velocity}  ${ev.startMs}+${ev.durationMs}ms"
 					setOnClickListener {
 						selectedStartMs = ev.startMs
-						showEventEditor(ev)
+						refresh()
 					}
 					setOnLongClickListener {
 						removeEvent(ev)

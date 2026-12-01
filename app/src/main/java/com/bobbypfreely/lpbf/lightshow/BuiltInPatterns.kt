@@ -28,6 +28,8 @@ object BuiltInPatterns {
 		// Bursts
 		list += explosion(w, h)
 		list += firework(w, h)
+		list += spiral(w, h)
+		list += spiral(w, h, retrace = true)
 		// Glyphs: digits
 		for (d in 0..9) list += glyphPattern(d.toString(), DIGITS[d])
 		// Glyphs: letters
@@ -329,6 +331,43 @@ object BuiltInPatterns {
 			}
 		}
 		return Pattern("firework", kf)
+	}
+
+	/**
+	 * Outer edge walks clockwise and steps in one pad before it meets itself,
+	 * down to the center. Retrace runs that path backwards as a short flash.
+	 * x is the row from the top. y is the column from the left.
+	 */
+	fun spiral(gridWidth: Int = 8, gridHeight: Int = 8, velocity: Int = 120, retrace: Boolean = false): Pattern {
+		val path = ArrayList<Pair<Int, Int>>()
+		var top = 0
+		var bottom = gridHeight - 1
+		var left = 0
+		var right = gridWidth - 1
+		while (top <= bottom && left <= right) {
+			for (col in left..right) path += top to col
+			top++
+			if (top > bottom) break
+			for (row in top..bottom) path += row to right
+			right--
+			if (left > right) break
+			for (col in right downTo left) path += bottom to col
+			bottom--
+			if (top > bottom) break
+			for (row in bottom downTo top) path += row to left
+			left++
+		}
+		val order = if (retrace) path.asReversed() else path
+		val kf = ArrayList<Keyframe>()
+		val n = order.size.coerceAtLeast(1)
+		order.forEachIndexed { i, (row, col) ->
+			if (row !in 0 until gridHeight || col !in 0 until gridWidth) return@forEachIndexed
+			val tOn = i.toFloat() / n * 0.9f
+			val tOff = if (retrace) (tOn + 1f / n).coerceAtMost(0.98f) else 0.98f
+			kf += Keyframe(tOn, row, col, true, velocity)
+			kf += Keyframe(tOff, row, col, false)
+		}
+		return Pattern(if (retrace) "spiral back" else "spiral", kf)
 	}
 
 	// ── Glyphs ──────────────────────────────────────────────────────────────
