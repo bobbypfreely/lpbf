@@ -1,7 +1,13 @@
 package com.bobbypfreely.lpbf
 
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.hardware.usb.UsbDevice
+import android.hardware.usb.UsbManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -11,6 +17,7 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.ViewModelProvider
@@ -56,6 +63,20 @@ class MainActivity : AppCompatActivity() {
 
 	fun mainLaunchpadGrid(): VirtualLaunchpadGridView = launchpadGrid
 
+	private val usbReceiver = object : BroadcastReceiver() {
+		override fun onReceive(context: Context, intent: Intent) {
+			if (intent.action != MidiConnection.USB_PERMISSION) return
+			val device = if (Build.VERSION.SDK_INT >= 33) {
+				intent.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
+			} else {
+				@Suppress("DEPRECATION")
+				intent.getParcelableExtra(UsbManager.EXTRA_DEVICE)
+			}
+			val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
+			MidiConnection.onUsbPermission(device, granted)
+		}
+	}
+
 	override fun onCreate(savedInstanceState: Bundle?) {
 		super.onCreate(savedInstanceState)
 		CrashLogger.install(applicationContext)
@@ -75,6 +96,13 @@ class MainActivity : AppCompatActivity() {
 				viewModel.setConnectedDeviceName(snapshot.name)
 			}
 			override fun onDisconnected() { viewModel.setConnectedDeviceName(null) }
+		}
+		val usbFilter = IntentFilter(MidiConnection.USB_PERMISSION)
+		if (Build.VERSION.SDK_INT >= 33) {
+			registerReceiver(usbReceiver, usbFilter, RECEIVER_NOT_EXPORTED)
+		} else {
+			@Suppress("UnspecifiedRegisterReceiverFlag")
+			registerReceiver(usbReceiver, usbFilter)
 		}
 		centerPadContainer = findViewById(R.id.centerPadContainer)
 		presetsPanel = findViewById(R.id.presetsPanel)
@@ -187,6 +215,9 @@ class MainActivity : AppCompatActivity() {
 				}
 				ProjectViewModel.TopAction.GUIDE -> { refreshSideLists(); updateModeChrome() }
 				ProjectViewModel.TopAction.EXPORT -> exportUnipack()
+				ProjectViewModel.TopAction.USB -> {
+					Toast.makeText(this, MidiConnection.reconnect(this), Toast.LENGTH_SHORT).show()
+				}
 			}
 		}
 
@@ -235,6 +266,7 @@ class MainActivity : AppCompatActivity() {
 
 	override fun onDestroy() {
 		stopAutoPlaySequence()
+		try { unregisterReceiver(usbReceiver) } catch (_: Exception) {}
 		if (::harness.isInitialized) harness.release()
 		super.onDestroy()
 	}

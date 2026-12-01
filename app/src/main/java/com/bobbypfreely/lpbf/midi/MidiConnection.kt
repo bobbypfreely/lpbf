@@ -175,6 +175,75 @@ object MidiConnection {
 	// Listener
 
 
+	const val USB_PERMISSION = "com.bobbypfreely.lpbf.USB_PERMISSION"
+
+	/**
+	 * Connect a Launchpad that is already plugged in, or connect again
+	 * without unplugging it. Asks for USB permission when Android has not granted it.
+	 */
+	fun reconnect(context: Context): String {
+		val manager = context.getSystemService(Context.USB_SERVICE) as? UsbManager
+			?: return "USB is not available"
+		usbManager = manager
+		midiManager = context.getSystemService(Context.MIDI_SERVICE) as? MidiManager
+		releaseUsb()
+		val device = pickDevice(manager) ?: return "No USB device is plugged in"
+		if (!manager.hasPermission(device)) {
+			val flags = if (Build.VERSION.SDK_INT >= 31) {
+				android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_MUTABLE
+			} else {
+				android.app.PendingIntent.FLAG_UPDATE_CURRENT
+			}
+			val pending = android.app.PendingIntent.getBroadcast(
+				context, 0,
+				Intent(USB_PERMISSION).setPackage(context.packageName),
+				flags,
+			)
+			manager.requestPermission(device, pending)
+			return "Allow the Launchpad to connect"
+		}
+		initDevice(device)
+		return "Connecting"
+	}
+
+	fun onUsbPermission(device: UsbDevice?, granted: Boolean) {
+		if (!granted || device == null) {
+			listener?.onUiLog("USB permission denied")
+			return
+		}
+		releaseUsb()
+		initDevice(device)
+	}
+
+	private fun pickDevice(manager: UsbManager): UsbDevice? {
+		val devices = manager.deviceList.values.toList()
+		if (devices.isEmpty()) return null
+		return devices.firstOrNull { device ->
+			manager.hasPermission(device) && (0 until device.interfaceCount).any { i ->
+				val ui = device.getInterface(i)
+				ui.interfaceClass == UsbConstants.USB_CLASS_AUDIO && ui.interfaceSubclass == 3
+			}
+		} ?: devices.first()
+	}
+
+	private fun releaseUsb() {
+		isRun = false
+		receiveJob?.cancel()
+		receiveJob = null
+		try {
+			usbInterface?.let { usbDeviceConnection?.releaseInterface(it) }
+		} catch (_: Exception) {
+		}
+		try {
+			usbDeviceConnection?.close()
+		} catch (_: Exception) {
+		}
+		usbDeviceConnection = null
+		usbInterface = null
+		usbEndpointIn = null
+		usbEndpointOut = null
+	}
+
 	fun initConnection(intent: Intent, usbManager: UsbManager, context: Context? = null) {
 		this.usbManager = usbManager
 
@@ -570,6 +639,7 @@ object MidiConnection {
 	private fun startReceiveLoop() {
 		receiveJob?.cancel()
 		receiveJob = ioScope.launch {
+			val mine = coroutineContext[Job]
 			withContext(Dispatchers.Main) {
 				driver.onConnected()
 			}
@@ -649,6 +719,7 @@ object MidiConnection {
 			isRun = false
 
 			withContext(Dispatchers.Main) {
+				if (receiveJob !== mine) return@withContext
 				driver.onDisconnected()
 				connectedDevice = null
 				connectionObserver?.onDisconnected()

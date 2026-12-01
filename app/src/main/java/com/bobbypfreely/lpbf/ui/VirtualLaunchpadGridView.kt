@@ -137,7 +137,7 @@ class VirtualLaunchpadGridView @JvmOverloads constructor(
 
 		val topDiameter = cell * 0.62f
 		val topRadius = topDiameter / 2f
-		val topLabels = arrayOf("\u25C0", "\u25B6", "\u25B2", "\u25BC", "Load", "AP", "Exp", "")
+		val topLabels = arrayOf("\u25C0", "\u25B6", "\u25B2", "\u25BC", "Load", "AP", "Exp", "USB")
 		for (f in 0 until 8) {
 			val cx = mainLeft + f * cell + cell / 2f
 			val cy = originY + topStrip / 2f

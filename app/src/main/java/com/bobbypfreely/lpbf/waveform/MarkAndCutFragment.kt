@@ -325,6 +325,24 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 
 			when (val result = session.rippleMoveMark(state.markIndex, newMs)) {
 				is MarkingSession.RippleResult.Success -> viewModel.notifySegmentsChanged()
+				is MarkingSession.RippleResult.PastEnd -> {
+					marker.translationX = 0f
+					val count = result.cuts
+					val message = if (count == 1) {
+						"That shift pushes the last cut past the end of the track. Delete that cut?"
+					} else {
+						"That shift pushes $count cuts past the end of the track. Delete them?"
+					}
+					AlertDialog.Builder(requireContext())
+						.setTitle("Past the end")
+						.setMessage(message)
+						.setPositiveButton("Delete") { _, _ ->
+							session.rippleMoveMark(state.markIndex, newMs, dropPastEnd = true)
+							viewModel.notifySegmentsChanged()
+						}
+						.setNegativeButton("Cancel", null)
+						.show()
+				}
 				is MarkingSession.RippleResult.Rejected -> {
 					marker.translationX = 0f
 					statusText.text = "Can't move mark: ${result.reason}"

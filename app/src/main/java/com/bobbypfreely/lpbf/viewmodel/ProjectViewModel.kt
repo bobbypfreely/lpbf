@@ -691,7 +691,7 @@ class ProjectViewModel : ViewModel(), PadInputListener {
 		private set
 
 	enum class TopAction {
-		WAVE, PLAY, HYBRID, SOUNDS, CUTS, LIGHTS, LIGHT_EDIT, LOAD, AP, GUIDE, EXPORT,
+		WAVE, PLAY, HYBRID, SOUNDS, CUTS, LIGHTS, LIGHT_EDIT, LOAD, AP, GUIDE, EXPORT, USB,
 	}
 
 	data class TopKeyEvent(val action: TopAction, val seq: Int)
@@ -767,6 +767,7 @@ class ProjectViewModel : ViewModel(), PadInputListener {
 			}
 			4 -> emitTop(TopAction.LOAD)
 			6 -> emitTop(TopAction.EXPORT)
+			7 -> emitTop(TopAction.USB)
 		}
 	}
 

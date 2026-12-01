@@ -128,9 +128,10 @@ class MarkingSession(private val trackDurationMs: Int) {
 	sealed class RippleResult {
 		object Success : RippleResult()
 		data class Rejected(val reason: String) : RippleResult()
+		data class PastEnd(val cuts: Int) : RippleResult()
 	}
 
-	fun rippleMoveMark(index: Int, newPositionMs: Int): RippleResult {
+	fun rippleMoveMark(index: Int, newPositionMs: Int, dropPastEnd: Boolean = false): RippleResult {
 		checkNotSpliced()
 		require(index in 1 until marks.size) { "Mark index $index is out of range" }
 
@@ -140,16 +141,35 @@ class MarkingSession(private val trackDurationMs: Int) {
 		}
 
 		val delta = newPositionMs - marks[index]
-		val newLastMark = marks.last() + delta
-		if (newLastMark > trackDurationMs) {
-			return RippleResult.Rejected("Ripple would push the final mark past the end of the track")
-		}
+		val dropped = cutsPastEnd(index, delta)
+		if (dropped > 0 && !dropPastEnd) return RippleResult.PastEnd(dropped)
 
 		pushUndoSnapshot()
 		for (i in index until marks.size) {
 			marks[i] = marks[i] + delta
 		}
+		repeat(dropped) { dropLastCut() }
 		return RippleResult.Success
+	}
+
+	private fun cutsPastEnd(index: Int, delta: Int): Int {
+		val shifted = IntArray(marks.size) { i -> if (i >= index) marks[i] + delta else marks[i] }
+		var size = shifted.size
+		var dropped = 0
+		while (size > 1 && shifted[size - 1] > trackDurationMs) {
+			dropped++
+			size--
+		}
+		return dropped
+	}
+
+	private fun dropLastCut() {
+		if (marks.size <= 1) return
+		marks.removeAt(marks.lastIndex)
+		if (segmentButtons.isNotEmpty()) segmentButtons.removeAt(segmentButtons.lastIndex)
+		if (segmentPatterns.isNotEmpty()) segmentPatterns.removeAt(segmentPatterns.lastIndex)
+		if (segmentLoops.isNotEmpty()) segmentLoops.removeAt(segmentLoops.lastIndex)
+		if (segmentWormholes.isNotEmpty()) segmentWormholes.removeAt(segmentWormholes.lastIndex)
 	}
 
 	fun reassignButton(segmentIndex: Int, button: ButtonRef?) {
