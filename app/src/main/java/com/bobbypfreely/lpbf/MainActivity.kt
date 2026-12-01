@@ -49,7 +49,6 @@ class MainActivity : AppCompatActivity() {
 	private val presetsWidthDp = 132
 	private val bottomDrawerHeightDp = 520
 	private val soundLines = mutableListOf<String>()
-	private val ledLines = mutableListOf<String>()
 	private lateinit var harness: com.bobbypfreely.lpbf.harness.LpbfHarness
 	private var lightsPlaying = false
 	private val autoPlayHandler = Handler(Looper.getMainLooper())
@@ -218,8 +217,6 @@ class MainActivity : AppCompatActivity() {
 		viewModel.keyLedDraft.observe(this) { text ->
 			if (text != null) {
 				ledEditor.setText(text)
-				findViewById<TextView?>(R.id.ledFolderSummary)?.text =
-					if (text.isBlank()) "(no LED patterns yet)" else "Preset keyLED (${text.lines().size} lines)"
 			}
 		}
 		viewModel.uiMode.observe(this) { mode ->
@@ -408,7 +405,7 @@ class MainActivity : AppCompatActivity() {
 	private fun refreshSideLists() {
 		val session = viewModel.markingSession.value
 		val activeChain = viewModel.currentChain.value ?: 0
-		soundLines.clear(); ledLines.clear()
+		soundLines.clear()
 		if (session != null) {
 			session.segments().forEachIndexed { i, seg ->
 				val b = seg.button
@@ -416,13 +413,11 @@ class MainActivity : AppCompatActivity() {
 					val loopPart = if (seg.loop != 1 || seg.wormhole >= 0) "  loop=${seg.loop}" else ""
 					val whPart = if (seg.wormhole >= 0) "  wh=${seg.wormhole + 1}" else ""
 					soundLines.add("${b.chain + 1} ${b.x + 1} ${b.y + 1}  cut${i + 1}$loopPart$whPart")
-					if (seg.lightPattern != null) ledLines.add("${b.chain + 1} ${b.x + 1} ${b.y + 1}  ${seg.lightPattern.name.ifBlank { "pattern" }}")
 				} else soundLines.add("cut${i + 1}  (unmapped)")
 			}
 		}
 		val soundSummary = findViewById<TextView?>(R.id.soundFolderSummary)
 		soundSummary?.text = if (soundLines.isEmpty()) "(no mappings yet)" else soundLines.joinToString("\n")
-		findViewById<TextView?>(R.id.ledFolderSummary)?.text = if (ledLines.isEmpty()) "(no LED patterns yet)" else ledLines.joinToString("\n")
 		soundEditor.setText(soundLines.joinToString("\n"))
 		soundSummary?.setOnClickListener {
 			if (soundLines.isEmpty()) return@setOnClickListener
