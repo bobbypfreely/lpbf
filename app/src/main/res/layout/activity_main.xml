@@ -184,9 +184,6 @@
 		</LinearLayout>
 		<TextView android:id="@+id/lightsModeHint" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Top LED opens this. MODE enters lights edit." android:textColor="#8888AA" android:textSize="11sp" android:paddingBottom="6dp" />
 		<FrameLayout android:id="@+id/lightshowPlaceholder" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:background="#0A0A12" />
-		<ScrollView android:id="@+id/ledListScroll" android:layout_width="match_parent" android:layout_height="80dp" android:background="#0A0A12">
-			<TextView android:id="@+id/ledFolderSummary" android:layout_width="match_parent" android:layout_height="wrap_content" android:padding="8dp" android:text="(no LED patterns yet)" android:textColor="#A0A0CC" android:textSize="12sp" android:fontFamily="monospace" />
-		</ScrollView>
 		<EditText android:id="@+id/ledEditor" android:layout_width="match_parent" android:layout_height="72dp" android:layout_marginTop="4dp" android:background="#0A0A12" android:gravity="top|start" android:hint="LED list" android:textColor="#CCE0FF" android:textColorHint="#445566" android:padding="8dp" android:textSize="12sp" android:fontFamily="monospace" android:inputType="textMultiLine" android:visibility="gone" />
 	</LinearLayout>
 

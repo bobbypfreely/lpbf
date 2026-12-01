@@ -153,7 +153,10 @@ class LightshowFragment : Fragment(R.layout.fragment_lightshow) {
 		presetPatterns.clear()
 		presetPatterns.addAll(BuiltInPatterns.all())
 		presetSpinner = Spinner(requireContext()).apply {
-			layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+			layoutParams = LinearLayout.LayoutParams(
+				LinearLayout.LayoutParams.MATCH_PARENT,
+				LinearLayout.LayoutParams.WRAP_CONTENT,
+			)
 			adapter = ArrayAdapter(
 				requireContext(),
 				android.R.layout.simple_spinner_dropdown_item,
@@ -161,39 +164,45 @@ class LightshowFragment : Fragment(R.layout.fragment_lightshow) {
 			)
 		}
 		presetRow.addView(presetSpinner)
-		presetRow.addView(smallButton("Add") { chainSelectedPreset() })
+		val actions = LinearLayout(requireContext()).apply {
+			orientation = LinearLayout.HORIZONTAL
+		}
+		actions.addView(fitButton("Add") { chainSelectedPreset() })
 		for (speed in intArrayOf(1, 2, 5)) {
-			presetRow.addView(smallButton("${speed}x") {
+			actions.addView(fitButton("${speed}x") {
 				presetSpeed = speed
 				statusText.text = "Preset speed ${speed}x"
 			})
 		}
+		presetRow.addView(actions)
 	}
 
 	private fun buildTimeRow() {
 		timeRow.removeAllViews()
 		for (ms in stepChoices) {
-			timeRow.addView(smallButton("${ms}") {
+			timeRow.addView(fitButton("$ms") {
 				stepMs = ms
 				statusText.text = "This moment lasts ${ms}ms"
 			})
 		}
-		timeRow.addView(smallButton("Add time") { addTime() })
-		timeRow.addView(smallButton("Script") {
+		timeRow.addView(fitButton("Next") { addTime() })
+		timeRow.addView(fitButton("Script") {
 			scriptOpen = !scriptOpen
+			if (scriptOpen && events.isNotEmpty()) savePattern(staySelected = true)
 			(activity as? MainActivity)?.setLedScriptOpen(scriptOpen)
 		})
 	}
 
-	private fun smallButton(label: String, onClick: () -> Unit): Button {
+	private fun fitButton(label: String, onClick: () -> Unit): Button {
 		return Button(requireContext()).apply {
 			text = label
-			textSize = 10f
-			setPadding(4, 0, 4, 0)
-			layoutParams = LinearLayout.LayoutParams(
-				LinearLayout.LayoutParams.WRAP_CONTENT,
-				(36 * resources.displayMetrics.density).toInt(),
-			)
+			textSize = 11f
+			minWidth = 0
+			minimumWidth = 0
+			minHeight = 0
+			minimumHeight = 0
+			setPadding(0, 0, 0, 0)
+			layoutParams = LinearLayout.LayoutParams(0, (36 * resources.displayMetrics.density).toInt(), 1f)
 			setOnClickListener { onClick() }
 		}
 	}

@@ -708,7 +708,7 @@ class MainActivity : AppCompatActivity() {
 
 	private fun updateCenterInsets() {
 		val density = resources.displayMetrics.density
-		val showPresets = leftOpen && viewModel.uiMode.value == ProjectViewModel.UiMode.LIGHTS
+		val showPresets = false
 		if (::presetsPanel.isInitialized) {
 			presetsPanel.visibility = if (showPresets) View.VISIBLE else View.GONE
 			if (showPresets) ensurePresetsFilled()
