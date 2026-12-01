@@ -510,16 +510,16 @@ object AlsInfo {
 				var clockBeat = 0.0
 				shows.forEachIndexed { i, show ->
 					val file = "%03d.wav".format(i + 1)
-					keySound.append("1 ").append(show.x + 1).append(' ').append(show.y + 1).append(' ').append(file).append('\n')
+					keySound.append("1 ").append(padRow(show.y)).append(' ').append(padCol(show.x)).append(' ').append(file).append('\n')
 					val gapMs = ((show.startBeat - clockBeat) * 60000.0 / bpm).toInt().coerceAtLeast(0)
 					if (gapMs > 0) auto.append("delay ").append(gapMs).append('\n')
-					auto.append("on ").append(show.x + 1).append(' ').append(show.y + 1).append('\n')
+					auto.append("on ").append(padRow(show.y)).append(' ').append(padCol(show.x)).append('\n')
 					clockBeat = show.startBeat
 				}
 				put("keySound", keySound.toString())
 				put("autoPlay", auto.toString())
 				shows.forEachIndexed { i, show ->
-					val ledName = "1 ${show.x + 1} ${show.y + 1} 1"
+					val ledName = "1 ${padRow(show.y)} ${padCol(show.x)} 1"
 					put("keyLed/$ledName", "\n" + show.script)
 					val wavPath = "sounds/%03d.wav".format(i + 1)
 					zip.putNextEntry(java.util.zip.ZipEntry(wavPath))
@@ -557,17 +557,23 @@ object AlsInfo {
 			val gap = event.t - cursor
 			if (gap > 0) sb.append("d ").append(gap).append('\n')
 			cursor = event.t
-			val col = event.x + 1
-			val row = event.y + 1
+			val col = padCol(event.x)
+			val row = padRow(event.y)
 			if (event.on) {
-				sb.append("o ").append(col).append(' ').append(row).append(' ')
-					.append(event.velocity.toString(16)).append(' ').append(event.velocity).append('\n')
+				sb.append("o ").append(row).append(' ').append(col).append(" a ")
+					.append(event.velocity).append('\n')
 			} else {
-				sb.append("f ").append(col).append(' ').append(row).append('\n')
+				sb.append("f ").append(row).append(' ').append(col).append('\n')
 			}
 		}
 		return sb.toString()
 	}
+
+	/** Unipack x is the row from the top. Our pad y is the row from the bottom. */
+	private fun padRow(buttonY: Int) = 8 - buttonY
+
+	/** Unipack y is the column from the left. */
+	private fun padCol(buttonX: Int) = buttonX + 1
 
 	private fun silentWav(durationMs: Int): ByteArray {
 		val rate = 22050
