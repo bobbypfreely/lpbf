@@ -19,6 +19,7 @@ import com.bobbypfreely.lpbf.MainActivity
 import com.bobbypfreely.lpbf.R
 import com.bobbypfreely.lpbf.audio.AudioPlaybackController
 import com.bobbypfreely.lpbf.lightshow.BuiltInPatterns
+import com.bobbypfreely.lpbf.lightshow.FlightWallBridge
 import com.bobbypfreely.lpbf.lightshow.Keyframe
 import com.bobbypfreely.lpbf.lightshow.LightsBot
 import com.bobbypfreely.lpbf.lightshow.LightshowColorWheel
@@ -449,10 +450,12 @@ class LightshowFragment : Fragment(R.layout.fragment_lightshow) {
 			previewHandler.postDelayed({
 				g.setPadLit(ev.x, ev.y, argb)
 				driver.sendPadLed(ev.x, ev.y, ev.velocity)
+				FlightWallBridge.sendPadVelocity(ev.x, ev.y, ev.velocity)
 			}, ev.startMs.toLong())
 			previewHandler.postDelayed({
 				g.clearPad(ev.x, ev.y)
 				driver.sendPadLed(ev.x, ev.y, 0)
+				FlightWallBridge.sendPadVelocity(ev.x, ev.y, 0)
 			}, (ev.startMs + ev.durationMs).toLong())
 		}
 
@@ -471,7 +474,8 @@ class LightshowFragment : Fragment(R.layout.fragment_lightshow) {
 	private fun stopPreview() {
 		previewHandler.removeCallbacksAndMessages(null)
 		val driver = MidiConnection.driver
-		events.forEach { ev -> driver.sendPadLed(ev.x, ev.y, 0) }
+		events.forEach { ev -> driver.sendPadLed(ev.x, ev.y, 0)
+				FlightWallBridge.sendPadVelocity(ev.x, ev.y, 0) }
 		audioPreview?.stop()
 		audioPreview = null
 	}

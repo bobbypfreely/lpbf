@@ -216,7 +216,9 @@ object MidiConnection {
 	}
 
 	private fun pickDevice(manager: UsbManager): UsbDevice? {
-		val devices = manager.deviceList.values.toList()
+		val devices = manager.deviceList.values.filterNot {
+			com.bobbypfreely.lpbf.lightshow.FlightWallBridge.isFlightWallDevice(it)
+		}
 		if (devices.isEmpty()) return null
 		return devices.firstOrNull { device ->
 			manager.hasPermission(device) && (0 until device.interfaceCount).any { i ->

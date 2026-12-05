@@ -21,6 +21,7 @@ import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.ViewModelProvider
+import com.bobbypfreely.lpbf.lightshow.FlightWallBridge
 import com.bobbypfreely.lpbf.lightshow.Pattern
 import com.bobbypfreely.lpbf.midi.MidiConnection
 import com.bobbypfreely.lpbf.ui.LightshowFragment
@@ -97,6 +98,8 @@ class MainActivity : AppCompatActivity() {
 			}
 			override fun onDisconnected() { viewModel.setConnectedDeviceName(null) }
 		}
+		FlightWallBridge.register(this)
+		FlightWallBridge.connect(this)
 		val usbFilter = IntentFilter(MidiConnection.USB_PERMISSION)
 		if (Build.VERSION.SDK_INT >= 33) {
 			registerReceiver(usbReceiver, usbFilter, RECEIVER_NOT_EXPORTED)
@@ -216,7 +219,9 @@ class MainActivity : AppCompatActivity() {
 				ProjectViewModel.TopAction.GUIDE -> { refreshSideLists(); updateModeChrome() }
 				ProjectViewModel.TopAction.EXPORT -> exportUnipack()
 				ProjectViewModel.TopAction.USB -> {
-					Toast.makeText(this, MidiConnection.reconnect(this), Toast.LENGTH_SHORT).show()
+					val midiMsg = MidiConnection.reconnect(this)
+					val fwMsg = FlightWallBridge.connect(this)
+					Toast.makeText(this, "$midiMsg | $fwMsg", Toast.LENGTH_SHORT).show()
 				}
 			}
 		}
@@ -266,6 +271,7 @@ class MainActivity : AppCompatActivity() {
 
 	override fun onDestroy() {
 		stopAutoPlaySequence()
+		FlightWallBridge.unregister()
 		try { unregisterReceiver(usbReceiver) } catch (_: Exception) {}
 		if (::harness.isInitialized) harness.release()
 		super.onDestroy()
@@ -671,10 +677,12 @@ class MainActivity : AppCompatActivity() {
 		}, dur.toLong().coerceAtLeast(80L))
 	}
 
-	/** Pad LED on connected Launchpad (no-op if nothing connected). */
+	/** Pad LED on connected Launchpad + FlightWall Mini (no-op if nothing connected). */
 	private fun sendHardwarePadLed(x: Int, y: Int, velocity: Int) {
+		val v = velocity.coerceIn(0, 127)
+		FlightWallBridge.sendPadVelocity(x, y, v)
 		try {
-			MidiConnection.driver.sendPadLed(x, y, velocity.coerceIn(0, 127))
+			MidiConnection.driver.sendPadLed(x, y, v)
 		} catch (e: Exception) {
 			android.util.Log.w("MainActivity", "sendPadLed ($x,$y) v=$velocity failed", e)
 		}
@@ -691,6 +699,7 @@ class MainActivity : AppCompatActivity() {
 				}
 			}
 		} catch (_: Exception) { /* no device */ }
+		FlightWallBridge.clear()
 		if (::harness.isInitialized) {
 			try { harness.lights.clear() } catch (_: Exception) {}
 		}

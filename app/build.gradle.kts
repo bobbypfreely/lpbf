@@ -65,4 +65,5 @@ dependencies {
 	implementation("androidx.media3:media3-common:1.4.1")
 
 	implementation("androidx.documentfile:documentfile:1.0.1")
+	implementation("com.github.mik3y:usb-serial-for-android:3.8.0")
 }
