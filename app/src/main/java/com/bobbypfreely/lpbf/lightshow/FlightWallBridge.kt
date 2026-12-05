@@ -18,7 +18,7 @@ import java.util.concurrent.Executors
 object FlightWallBridge {
 
     private const val DEFAULT_HOST_IP = "192.168.4.1"
-    private const val DEFAULT_UDP_PORT = 4210 // Match WiFiUDP.begin(...) port in fw2lp
+    private const val DEFAULT_UDP_PORT = 4048
 
     private var appContext: Context? = null
     private var connectivityManager: ConnectivityManager? = null
@@ -73,7 +73,6 @@ object FlightWallBridge {
             return "FlightWall already connected (cleared)"
         }
 
-        // Remove any previous callback before registering a fresh Wi-Fi request
         networkCallback?.let {
             try { cm.unregisterNetworkCallback(it) } catch (_: Exception) {}
         }
@@ -84,7 +83,6 @@ object FlightWallBridge {
                     try {
                         udpSocket?.close()
                         val socket = DatagramSocket()
-                        // Force traffic over Wi-Fi even when FlightWall AP has no internet
                         network.bindSocket(socket)
                         udpSocket = socket
                         targetAddress = InetAddress.getByName(hostIp)
@@ -182,7 +180,6 @@ object FlightWallBridge {
                 val packet = DatagramPacket(bytes, bytes.size, address, udpPort)
                 socket.send(packet)
             } catch (_: Exception) {
-                // Keep socket alive across transient Wi-Fi packet drops
             }
         }
     }
