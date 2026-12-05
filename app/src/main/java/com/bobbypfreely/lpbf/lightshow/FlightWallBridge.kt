@@ -1,6 +1,8 @@
 package com.bobbypfreely.lpbf.lightshow
 
 import android.content.Context
+import android.hardware.usb.UsbConstants
+import android.hardware.usb.UsbDevice
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -19,6 +21,7 @@ object FlightWallBridge {
 
     private const val DEFAULT_HOST_IP = "192.168.4.1"
     private const val DEFAULT_UDP_PORT = 4048
+    private const val ESP32_VID = 0x303A
 
     private var appContext: Context? = null
     private var connectivityManager: ConnectivityManager? = null
@@ -58,6 +61,20 @@ object FlightWallBridge {
     fun unregister() {
         disconnect()
         registered = false
+    }
+
+    /** Kept so MidiConnection ignores the ESP32-S3 CDC device if ever plugged into USB. */
+    fun isFlightWallDevice(device: UsbDevice): Boolean {
+        if (device.vendorId == ESP32_VID) return true
+        for (i in 0 until device.interfaceCount) {
+            val iface = device.getInterface(i)
+            if (iface.interfaceClass == UsbConstants.USB_CLASS_CDC_DATA ||
+                iface.interfaceClass == UsbConstants.USB_CLASS_COMM
+            ) {
+                return true
+            }
+        }
+        return false
     }
 
     /**
