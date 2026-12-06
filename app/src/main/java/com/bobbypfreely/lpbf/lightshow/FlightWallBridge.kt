@@ -1,12 +1,12 @@
 package com.bobbypfreely.lpbf.lightshow
 
+import android.app.AlertDialog
 import android.content.Context
 import android.hardware.usb.UsbConstants
 import android.hardware.usb.UsbDevice
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
-import android.net.NetworkRequest
 import com.bobbypfreely.lpbf.manager.LaunchpadColor
 import java.net.DatagramPacket
 import java.net.DatagramSocket
@@ -25,7 +25,6 @@ object FlightWallBridge {
 
     private var appContext: Context? = null
     private var connectivityManager: ConnectivityManager? = null
-    private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private val writerExecutor = Executors.newSingleThreadExecutor()
 
     @Volatile
@@ -77,9 +76,20 @@ object FlightWallBridge {
         return false
     }
 
+    private fun findWifiNetwork(cm: ConnectivityManager): Network? {
+        @Suppress("DEPRECATION")
+        for (net in cm.allNetworks) {
+            val caps = cm.getNetworkCapabilities(net) ?: continue
+            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                return net
+            }
+        }
+        return null
+    }
+
     /**
      * Binds a UDP socket to the active Wi-Fi network and targets the ESP32-S3 FlightWall Mini.
-     * Returns a short status string suitable for Toast feedback.
+     * Uses read-only ConnectivityManager lookup so CHANGE_NETWORK_STATE / WRITE_SETTINGS are not needed.
      */
     fun connect(context: Context): String {
         register(context)
@@ -90,43 +100,38 @@ object FlightWallBridge {
             return "FlightWall already connected (cleared)"
         }
 
-        networkCallback?.let {
-            try { cm.unregisterNetworkCallback(it) } catch (_: Exception) {}
-        }
-
-        val callback = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) {
-                writerExecutor.execute {
-                    try {
-                        udpSocket?.close()
-                        val socket = DatagramSocket()
-                        network.bindSocket(socket)
-                        udpSocket = socket
-                        targetAddress = InetAddress.getByName(hostIp)
-                        isConnected = true
-                        onStatusChanged?.invoke(true)
-                        clear()
-                    } catch (_: Exception) {
-                        disconnect()
-                    }
-                }
-            }
-
-            override fun onLost(network: Network) {
-                disconnect()
-            }
-        }
-
-        networkCallback = callback
-        val request = NetworkRequest.Builder()
-            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
-            .build()
+        val wifiNetwork = findWifiNetwork(cm)
+            ?: return "Connect phone to FlightWall Wi-Fi first"
 
         return try {
-            cm.requestNetwork(request, callback)
-            "Connecting to FlightWall Wi-Fi ($hostIp:$udpPort)..."
+            udpSocket?.close()
+            val socket = DatagramSocket()
+            var bindNote = "wifi-bound"
+            try {
+                wifiNetwork.bindSocket(socket)
+            } catch (bindErr: Exception) {
+                bindNote = "unbound (${bindErr.javaClass.simpleName})"
+            }
+
+            udpSocket = socket
+            targetAddress = InetAddress.getByAddress(
+                hostIp.split(".").map { it.toInt().toByte() }.toByteArray()
+            )
+            isConnected = true
+            onStatusChanged?.invoke(true)
+            clear()
+            "Connected ($hostIp:$udpPort, $bindNote)"
         } catch (e: Exception) {
-            "Wi-Fi request failed: ${e.message}"
+            disconnect()
+            val fullError = "${e.javaClass.name}: ${e.message}"
+            try {
+                AlertDialog.Builder(context)
+                    .setTitle("FlightWall Wi-Fi Error")
+                    .setMessage(fullError)
+                    .setPositiveButton("OK", null)
+                    .show()
+            } catch (_: Exception) {}
+            "Err: ${e.javaClass.simpleName}"
         }
     }
 
@@ -175,10 +180,6 @@ object FlightWallBridge {
 
     fun disconnect() {
         val wasConnected = isConnected || udpSocket != null
-        networkCallback?.let { cb ->
-            try { connectivityManager?.unregisterNetworkCallback(cb) } catch (_: Exception) {}
-        }
-        networkCallback = null
         try { udpSocket?.close() } catch (_: Exception) {}
         udpSocket = null
         targetAddress = null
