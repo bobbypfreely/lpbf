@@ -221,7 +221,11 @@ class MainActivity : AppCompatActivity() {
 				ProjectViewModel.TopAction.USB -> {
 					val midiMsg = MidiConnection.reconnect(this)
 					val fwMsg = FlightWallBridge.connect(this)
-					Toast.makeText(this, "$midiMsg | $fwMsg", Toast.LENGTH_SHORT).show()
+					AlertDialog.Builder(this)
+						.setTitle("Connection Status")
+						.setMessage("MIDI: $midiMsg\nFlightWall: $fwMsg")
+						.setPositiveButton("OK", null)
+						.show()
 				}
 			}
 		}
