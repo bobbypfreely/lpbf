@@ -196,6 +196,9 @@ class ProjectViewModel : ViewModel(), PadInputListener {
 	fun logDebug(msg: String) {
 		synchronized(debugLogBuilder) {
 			debugLogBuilder.append(msg).append('\n')
+			if (debugLogBuilder.length > 8000) {
+				debugLogBuilder.delete(0, debugLogBuilder.length - 4000)
+			}
 			_debugLog.postValue(debugLogBuilder.toString())
 		}
 	}
@@ -203,7 +206,14 @@ class ProjectViewModel : ViewModel(), PadInputListener {
 	var cachedFilePath: String? = null
 	var currentProjectId: String? = null
 
+	/** Drop the PCM and pad players before another song is decoded. */
+	fun releaseTrackMemory() {
+		_decodedAudio.value = null
+		bumpTrackGeneration()
+	}
+
 	fun setDecodedAudio(audio: DecodedAudio, filePath: String) {
+		_decodedAudio.value = null
 		cachedFilePath = filePath
 		_decodedAudio.value = audio
 		_markingSession.value = MarkingSession(audio.totalDurationMs)
@@ -292,6 +302,7 @@ class ProjectViewModel : ViewModel(), PadInputListener {
 				setPlaceMode(PlaceMode.PLAY)
 			}
 		}
+		if (mode != UiMode.LIGHTS) setLightTricks(false)
 		_uiMode.value = mode
 		placingCuts = false
 		logDebug("UiMode -> $mode")
@@ -623,6 +634,13 @@ class ProjectViewModel : ViewModel(), PadInputListener {
 		_selectedLightshowSegment.value = null
 	}
 
+	private val _lightTricks = MutableLiveData(false)
+	val lightTricks: LiveData<Boolean> = _lightTricks
+
+	fun setLightTricks(on: Boolean) {
+		_lightTricks.value = on
+	}
+
 	data class LightshowPadPress(val x: Int, val y: Int, val velocity: Int)
 	private val _lightshowPadPress = MutableLiveData<LightshowPadPress?>(null)
 	val lightshowPadPress: LiveData<LightshowPadPress?> = _lightshowPadPress
@@ -751,11 +769,15 @@ class ProjectViewModel : ViewModel(), PadInputListener {
 				}
 			}
 			2 -> if (_uiMode.value != UiMode.LIGHTS) {
+				setLightTricks(false)
 				deselectLightshowSegment()
 				enterUiMode(UiMode.LIGHTS)
 				emitTop(TopAction.LIGHTS)
 			} else if (_selectedLightshowSegment.value == null) {
 				selectFirstLightCut()
+				emitTop(TopAction.LIGHT_EDIT)
+			} else {
+				setLightTricks(_lightTricks.value != true)
 				emitTop(TopAction.LIGHT_EDIT)
 			}
 			3 -> if (_uiMode.value != UiMode.EDIT) {
@@ -781,6 +803,7 @@ class ProjectViewModel : ViewModel(), PadInputListener {
 	}
 
 	fun applyMultiClipImport(result: com.bobbypfreely.lpbf.audio.MultiClipImportResult) {
+		_decodedAudio.value = null
 		cachedFilePath = result.cachedFilePath
 		_decodedAudio.value = result.decodedAudio
 		_autoPlay.value = emptyList()
@@ -960,6 +983,7 @@ class ProjectViewModel : ViewModel(), PadInputListener {
 	}
 
 	fun applyLoadedProject(audio: DecodedAudio, loaded: LoadedProject) {
+		_decodedAudio.value = null
 		cachedFilePath = loaded.trackFilePath
 		_decodedAudio.value = audio
 		_markingSession.value = loaded.session
@@ -971,6 +995,7 @@ class ProjectViewModel : ViewModel(), PadInputListener {
 		importedKeySoundRaw = null
 		importedSoundNames.clear()
 		padSoundPaths.clear()
+		bumpTrackGeneration()
 		enterUiMode(UiMode.PLAY)
 		notifySegmentsChanged()
 	}

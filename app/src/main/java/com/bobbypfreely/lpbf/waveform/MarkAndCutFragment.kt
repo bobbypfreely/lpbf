@@ -441,6 +441,7 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 	}
 
 	private fun loadProject(id: String) {
+		viewModel.releaseTrackMemory()
 		val context = requireContext().applicationContext
 		statusText.text = "Loading project\u2026"
 		thread(name = "lpbf-load-project") {
@@ -453,6 +454,7 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 				val audio = AudioDecoder.decode(loaded.trackFilePath)
 				activity?.runOnUiThread {
 					viewModel.applyLoadedProject(audio, loaded)
+					pruneOldImports(loaded.trackFilePath)
 					statusText.text = "Loaded project (${loaded.session.segmentCount} cut(s))."
 				}
 			} catch (e: Exception) {
@@ -465,6 +467,7 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 	}
 
 	private fun decodeAndLoad(uri: Uri) {
+		viewModel.releaseTrackMemory()
 		val context = requireContext().applicationContext
 		activity?.runOnUiThread { statusText.text = "Copying file\u2026" }
 		thread(name = "lpbf-decode") {
@@ -476,6 +479,7 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 				val audio = AudioDecoder.decode(tempFile.absolutePath)
 				activity?.runOnUiThread {
 					viewModel.setDecodedAudio(audio, tempFile.absolutePath)
+					pruneOldImports(tempFile.absolutePath)
 				}
 			} catch (e: Exception) {
 				android.util.Log.e("MarkAndCutFragment", "Decode failed", e)
@@ -489,6 +493,13 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 	/** Persistent import dir under filesDir — cacheDir gets wiped and causes FILE_NOT_FOUND after rotate/headphones. */
 	private fun importDir(context: android.content.Context): java.io.File =
 		java.io.File(context.filesDir, "imports").also { it.mkdirs() }
+
+	private fun pruneOldImports(keepPath: String?) {
+		val context = context ?: return
+		importDir(context).listFiles()?.forEach { file ->
+			if (file.isFile && file.absolutePath != keepPath) file.delete()
+		}
+	}
 
 	private fun copyUriToCacheFile(context: android.content.Context, uri: Uri): java.io.File {
 		val tempFile = java.io.File(importDir(context), "lpbf_import_temp.audio")
@@ -527,6 +538,7 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 	}
 
 	private fun importPreCutTracks(uris: List<Uri>) {
+		viewModel.releaseTrackMemory()
 		val context = requireContext().applicationContext
 		statusText.text = "Importing ${uris.size} track(s)\u2026"
 		thread(name = "lpbf-import-precut") {
@@ -538,6 +550,7 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 				val result = com.bobbypfreely.lpbf.audio.MultiClipImporter.buildConcatenatedImport(sources, importDir(context))
 				activity?.runOnUiThread {
 					viewModel.applyMultiClipImport(result)
+					pruneOldImports(result.cachedFilePath)
 					statusText.text = if (result.skipped.isEmpty()) {
 						"Imported ${result.buttons.size} pre-cut track(s)."
 					} else {
@@ -558,6 +571,7 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 	 * decoded duration are skipped.
 	 */
 	private fun importAbletonProject(treeUri: Uri) {
+		viewModel.releaseTrackMemory()
 		val context = requireContext().applicationContext
 		statusText.text = "Importing Ableton project..."
 		thread(name = "lpbf-import-ableton") {
@@ -591,6 +605,7 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 
 				activity?.runOnUiThread {
 					viewModel.setDecodedAudio(decoded, stableAudio.absolutePath)
+					pruneOldImports(stableAudio.absolutePath)
 
 					// Place cut marks at note/clip times (already ms, sorted unique)
 					var placed = 0
@@ -638,6 +653,7 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 	}
 
 	private fun importUnipack(uri: Uri) {
+		viewModel.releaseTrackMemory()
 		val context = requireContext().applicationContext
 		statusText.text = "Importing Unipack\u2026"
 		thread(name = "lpbf-import-unipack") {
@@ -654,6 +670,7 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 	}
 
 	private fun importUnipackFolder(treeUri: Uri) {
+		viewModel.releaseTrackMemory()
 		val context = requireContext().applicationContext
 		statusText.text = "Importing Unipack folder\u2026"
 		thread(name = "lpbf-import-unipack-folder") {
@@ -955,6 +972,7 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 		val result = com.bobbypfreely.lpbf.audio.MultiClipImporter.buildConcatenatedImport(sources, importDir(context))
 		activity?.runOnUiThread {
 			viewModel.applyMultiClipImport(result)
+			pruneOldImports(result.cachedFilePath)
 			viewModel.setPadSoundPaths(pathMap)
 			viewModel.setImportedSoundNames(soundNames)
 			viewModel.storeImportedKeySoundRaw(keySoundRaw)

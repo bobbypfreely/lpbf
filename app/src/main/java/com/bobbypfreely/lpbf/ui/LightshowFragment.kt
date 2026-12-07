@@ -18,8 +18,8 @@ import androidx.fragment.app.activityViewModels
 import com.bobbypfreely.lpbf.MainActivity
 import com.bobbypfreely.lpbf.R
 import com.bobbypfreely.lpbf.audio.AudioPlaybackController
-import com.bobbypfreely.lpbf.lightshow.BuiltInPatterns
 import com.bobbypfreely.lpbf.lightshow.FlightWallBridge
+import com.bobbypfreely.lpbf.lightshow.KeyLedReader
 import com.bobbypfreely.lpbf.lightshow.Keyframe
 import com.bobbypfreely.lpbf.lightshow.LightsBot
 import com.bobbypfreely.lpbf.lightshow.LightshowColorWheel
@@ -45,6 +45,7 @@ class LightshowFragment : Fragment(R.layout.fragment_lightshow) {
 	private val hardwareButtons = mutableListOf<Button>()
 	private lateinit var presetRow: LinearLayout
 	private lateinit var timeRow: LinearLayout
+	private lateinit var tricksRow: LinearLayout
 	private lateinit var presetSpinner: Spinner
 
 	private val stepChoices = intArrayOf(100, 250, 500)
@@ -67,6 +68,8 @@ class LightshowFragment : Fragment(R.layout.fragment_lightshow) {
 	)
 
 	private val events = mutableListOf<EditEvent>()
+	private val undoStack = ArrayDeque<List<EditEvent>>()
+	private val corners = mutableListOf<Pair<Int, Int>>()
 	/** Selected simultaneous group = events sharing this startMs. */
 	private var selectedStartMs: Int? = null
 	private var loadedForSegment: Int? = null
@@ -89,8 +92,10 @@ class LightshowFragment : Fragment(R.layout.fragment_lightshow) {
 		botGo = view.findViewById(R.id.lightshowBotGo)
 		presetRow = view.findViewById(R.id.lightshowPresetRow)
 		timeRow = view.findViewById(R.id.lightshowTimeRow)
+		tricksRow = view.findViewById(R.id.lightshowTricks)
 		buildPresetRow()
 		buildTimeRow()
+		buildTricksRow()
 
 		buildHardwareButtonRow()
 
@@ -130,9 +135,18 @@ class LightshowFragment : Fragment(R.layout.fragment_lightshow) {
 
 		viewModel.lightshowPadPress.observe(viewLifecycleOwner) { press ->
 			if (press != null) {
-				placeEvent(press.x, press.y, press.velocity)
+				if (viewModel.lightTricks.value == true && viewModel.selectedLightshowSegment.value != null) {
+					toggleCorner(press.x, press.y)
+				} else {
+					placeEvent(press.x, press.y, press.velocity)
+				}
 				viewModel.clearLightshowPadPress()
 			}
+		}
+		viewModel.lightTricks.observe(viewLifecycleOwner) {
+			if (it != true) corners.clear()
+			updateTricksVisibility()
+			refresh()
 		}
 	}
 
@@ -152,7 +166,7 @@ class LightshowFragment : Fragment(R.layout.fragment_lightshow) {
 	private fun buildPresetRow() {
 		presetRow.removeAllViews()
 		presetPatterns.clear()
-		presetPatterns.addAll(BuiltInPatterns.all())
+		presetPatterns.addAll(viewModel.listPatternShortcuts(requireContext()))
 		presetSpinner = Spinner(requireContext()).apply {
 			layoutParams = LinearLayout.LayoutParams(
 				LinearLayout.LayoutParams.MATCH_PARENT,
@@ -187,6 +201,7 @@ class LightshowFragment : Fragment(R.layout.fragment_lightshow) {
 			})
 		}
 		timeRow.addView(fitButton("Next") { addTime() })
+		timeRow.addView(fitButton("Clear") { clearAll() })
 		timeRow.addView(fitButton("Script") {
 			scriptOpen = !scriptOpen
 			if (scriptOpen && events.isNotEmpty()) savePattern(staySelected = true)
@@ -208,6 +223,225 @@ class LightshowFragment : Fragment(R.layout.fragment_lightshow) {
 		}
 	}
 
+	private fun buildTricksRow() {
+		tricksRow.removeAllViews()
+		val top = LinearLayout(requireContext()).apply { orientation = LinearLayout.HORIZONTAL }
+		val bottom = LinearLayout(requireContext()).apply { orientation = LinearLayout.HORIZONTAL }
+		top.addView(fitButton("Undo") { undoLed() })
+		top.addView(fitButton("Fill") { fillCorners(stepped = false) })
+		top.addView(fitButton("Run") { fillCorners(stepped = true) })
+		bottom.addView(fitButton("Edge") { runBorder() })
+		bottom.addView(fitButton("Save") { saveAsPreset() })
+		bottom.addView(fitButton("Paste") { pasteKeyLed() })
+		tricksRow.addView(top)
+		tricksRow.addView(bottom)
+	}
+
+	private fun updateTricksVisibility() {
+		if (!::tricksRow.isInitialized) return
+		val show = viewModel.lightTricks.value == true && viewModel.selectedLightshowSegment.value != null
+		tricksRow.visibility = if (show) View.VISIBLE else View.GONE
+	}
+
+	private fun reloadPresetNames() {
+		if (!::presetSpinner.isInitialized) return
+		presetPatterns.clear()
+		presetPatterns.addAll(viewModel.listPatternShortcuts(requireContext()))
+		presetSpinner.adapter = ArrayAdapter(
+			requireContext(),
+			android.R.layout.simple_spinner_dropdown_item,
+			presetPatterns.map { it.name },
+		)
+	}
+
+	private fun rememberUndo() {
+		undoStack.addLast(events.map { it.copy() })
+		while (undoStack.size > 40) undoStack.removeFirst()
+	}
+
+	private fun undoLed() {
+		val prev = undoStack.removeLastOrNull()
+		if (prev == null) {
+			statusText.text = "Nothing to undo"
+			return
+		}
+		events.clear()
+		events.addAll(prev)
+		selectedStartMs = events.maxOfOrNull { it.startMs } ?: 0
+		savePattern(staySelected = true)
+		refresh()
+	}
+
+	private fun clearAll() {
+		if (viewModel.selectedLightshowSegment.value == null) return
+		if (events.isEmpty()) {
+			statusText.text = "Nothing to clear"
+			return
+		}
+		rememberUndo()
+		events.clear()
+		selectedStartMs = 0
+		savePattern(staySelected = true)
+		refresh()
+	}
+
+	private fun toggleCorner(x: Int, y: Int) {
+		val key = x to y
+		val index = corners.indexOf(key)
+		if (index >= 0) corners.removeAt(index)
+		else if (corners.size < 4) corners.add(key)
+		else {
+			corners.removeAt(0)
+			corners.add(key)
+		}
+		statusText.text = "Tricks: ${corners.size} corner(s). Fill and Run need 2. Edge needs 4."
+		refresh()
+	}
+
+	private fun fillCorners(stepped: Boolean) {
+		if (corners.size < 2) {
+			statusText.text = "Tap two corners first"
+			return
+		}
+		val pads = boxPads(corners[0], corners[1])
+		if (pads.isEmpty()) return
+		rememberUndo()
+		val color = viewModel.currentColorVelocity()
+		if (!stepped) {
+			val at = selectedStartMs ?: 0
+			selectedStartMs = at
+			for ((x, y) in pads) {
+				events.removeAll { it.x == x && it.y == y && it.startMs == at }
+				events.add(EditEvent(x, y, color, at, stepMs))
+			}
+		} else {
+			var at = selectedStartMs ?: 0
+			for ((x, y) in pads) {
+				events.add(EditEvent(x, y, color, at, stepMs))
+				at += stepMs
+			}
+			selectedStartMs = (at - stepMs).coerceAtLeast(0)
+		}
+		events.sortBy { it.startMs }
+		savePattern(staySelected = true)
+		refresh()
+	}
+
+	private fun runBorder() {
+		if (corners.size < 4) {
+			statusText.text = "Tap 4 corners for a running border"
+			return
+		}
+		val pads = mutableListOf<Pair<Int, Int>>()
+		for (i in corners.indices) {
+			val segment = gridLine(corners[i], corners[(i + 1) % corners.size])
+			if (pads.isNotEmpty() && segment.isNotEmpty()) pads.addAll(segment.drop(1))
+			else pads.addAll(segment)
+		}
+		if (pads.isEmpty()) return
+		rememberUndo()
+		val color = viewModel.currentColorVelocity()
+		var at = selectedStartMs ?: 0
+		for ((x, y) in pads) {
+			events.add(EditEvent(x, y, color, at, stepMs))
+			at += stepMs
+		}
+		selectedStartMs = (at - stepMs).coerceAtLeast(0)
+		events.sortBy { it.startMs }
+		savePattern(staySelected = true)
+		refresh()
+	}
+
+	private fun boxPads(a: Pair<Int, Int>, b: Pair<Int, Int>): List<Pair<Int, Int>> {
+		val pads = mutableListOf<Pair<Int, Int>>()
+		val xStep = if (b.first >= a.first) 1 else -1
+		val yStep = if (b.second >= a.second) 1 else -1
+		var y = a.second
+		while (true) {
+			var x = a.first
+			while (true) {
+				pads.add(x to y)
+				if (x == b.first) break
+				x += xStep
+			}
+			if (y == b.second) break
+			y += yStep
+		}
+		return pads
+	}
+
+	private fun gridLine(a: Pair<Int, Int>, b: Pair<Int, Int>): List<Pair<Int, Int>> {
+		val pads = mutableListOf(a)
+		var x = a.first
+		var y = a.second
+		while (x != b.first || y != b.second) {
+			if (x != b.first) x += if (b.first > x) 1 else -1
+			else y += if (b.second > y) 1 else -1
+			pads.add(x to y)
+		}
+		return pads
+	}
+
+	private fun saveAsPreset() {
+		if (events.isEmpty()) {
+			statusText.text = "Nothing to save"
+			return
+		}
+		val input = EditText(requireContext())
+		input.hint = "preset name"
+		AlertDialog.Builder(requireContext())
+			.setTitle("Save preset")
+			.setView(input)
+			.setPositiveButton("Save") { _, _ ->
+				val name = input.text.toString().trim()
+				if (name.isBlank()) return@setPositiveButton
+				savePattern(staySelected = true, nameOverride = name)
+				val ok = viewModel.saveCurrentPatternAsShortcut(requireContext(), name)
+				reloadPresetNames()
+				statusText.text = if (ok) "Saved preset $name" else "Couldn't save preset"
+			}
+			.setNegativeButton("Cancel", null)
+			.show()
+	}
+
+	private fun pasteKeyLed() {
+		if (viewModel.selectedLightshowSegment.value == null) {
+			statusText.text = "Select a button first."
+			return
+		}
+		val input = EditText(requireContext())
+		input.hint = "paste keyLED"
+		input.minLines = 4
+		input.setTextColor(Color.WHITE)
+		AlertDialog.Builder(requireContext())
+			.setTitle("Paste keyLED")
+			.setView(input)
+			.setPositiveButton("Paste") { _, _ ->
+				val text = input.text.toString()
+				val session = viewModel.markingSession.value ?: return@setPositiveButton
+				val index = viewModel.selectedLightshowSegment.value ?: return@setPositiveButton
+				val duration = session.segment(index).durationMs.coerceAtLeast(1)
+				val parsed = eventsFromKeyLed(text, duration)
+				if (parsed.isEmpty()) {
+					statusText.text = "Couldn't read that keyLED"
+					return@setPositiveButton
+				}
+				rememberUndo()
+				events.clear()
+				events.addAll(parsed)
+				selectedStartMs = events.firstOrNull()?.startMs ?: 0
+				savePattern(staySelected = true, nameOverride = "pasted")
+				refresh()
+			}
+			.setNegativeButton("Cancel", null)
+			.show()
+	}
+
+	private fun eventsFromKeyLed(text: String, durationMs: Int): List<EditEvent> {
+		val pattern = KeyLedReader.toPattern("pasted", KeyLedReader.parseText(text), durationMs) ?: return emptyList()
+		return reconstructEvents(pattern, durationMs)
+	}
+
 	private fun chainSelectedPreset() {
 		val index = presetSpinner.selectedItemPosition
 		val pattern = presetPatterns.getOrNull(index) ?: return
@@ -220,6 +454,7 @@ class LightshowFragment : Fragment(R.layout.fragment_lightshow) {
 		val duration = (stepMs * 8 / presetSpeed).coerceAtLeast(40)
 		val start = events.maxOfOrNull { it.startMs + it.durationMs } ?: 0
 		val velocity = viewModel.currentColorVelocity().coerceIn(1, 127)
+		rememberUndo()
 		val ons = pattern.keyframes.filter { it.on }
 		for (on in ons) {
 			val offT = pattern.keyframes.firstOrNull { !it.on && it.x == on.x && it.y == on.y && it.t >= on.t }?.t
@@ -244,6 +479,7 @@ class LightshowFragment : Fragment(R.layout.fragment_lightshow) {
 			return
 		}
 		val at = selectedStartMs ?: 0
+		rememberUndo()
 		events.filter { it.startMs == at }.forEach { it.durationMs = stepMs }
 		selectedStartMs = at + stepMs
 		savePattern(staySelected = true)
@@ -313,6 +549,7 @@ class LightshowFragment : Fragment(R.layout.fragment_lightshow) {
 	private fun onSelectionChanged(segmentIndex: Int?) {
 		editControls.visibility = if (segmentIndex != null) View.VISIBLE else View.GONE
 		timeRow.visibility = if (segmentIndex != null) View.VISIBLE else View.GONE
+		updateTricksVisibility()
 		rowLabel.text = if (segmentIndex != null) "Color for this moment:" else "Chain:"
 
 		if (segmentIndex == null) {
@@ -324,6 +561,10 @@ class LightshowFragment : Fragment(R.layout.fragment_lightshow) {
 			return
 		}
 
+		if (loadedForSegment != null && loadedForSegment != segmentIndex) {
+			undoStack.clear()
+			corners.clear()
+		}
 		if (loadedForSegment != segmentIndex) {
 			loadedForSegment = segmentIndex
 			events.clear()
@@ -364,6 +605,7 @@ class LightshowFragment : Fragment(R.layout.fragment_lightshow) {
 
 	private fun placeEvent(x: Int, y: Int, velocity: Int) {
 		if (viewModel.selectedLightshowSegment.value == null) return
+		rememberUndo()
 		val at = selectedStartMs ?: 0
 		selectedStartMs = at
 		val existing = events.indexOfFirst { it.x == x && it.y == y && it.startMs == at }
@@ -494,6 +736,7 @@ class LightshowFragment : Fragment(R.layout.fragment_lightshow) {
 		}
 
 		statusText.text = "Building pattern…"
+		rememberUndo()
 
 		val result = LightsBot.run(
 			prompt = prompt,
@@ -621,6 +864,7 @@ class LightshowFragment : Fragment(R.layout.fragment_lightshow) {
 			append("Cut ${segmentIndex + 1} (${segment.durationMs}ms)")
 			if (button != null) append(" pad (${button.x + 1},${button.y + 1})")
 			if (patternName != null) append(" [$patternName]")
+			if (viewModel.lightTricks.value == true) append("  | tricks ${corners.size}")
 			append(groupHint)
 		}
 
@@ -639,6 +883,11 @@ class LightshowFragment : Fragment(R.layout.fragment_lightshow) {
 			val argb = LaunchpadColor.ARGB.getOrElse(ev.velocity) { LaunchpadColor.ARGB[0] }.toInt()
 			g.setPadLit(ev.x, ev.y, argb)
 			g.setPadHighlighted(ev.x, ev.y, Color.parseColor("#FFFFFF"))
+		}
+		if (viewModel.lightTricks.value == true) {
+			corners.forEach { (x, y) ->
+				g.setPadHighlighted(x, y, Color.parseColor("#FFD54F"))
+			}
 		}
 
 		eventListContainer.removeAllViews()

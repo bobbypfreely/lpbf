@@ -22,10 +22,13 @@ object KeyLedReader {
 	}
 
 	/** Parses one keyLED file's raw text into a flat, time-ordered event list. Malformed */
-	fun parse(file: File): List<TimedEvent> {
+	fun parse(file: File): List<TimedEvent> = parseText(file.readText())
+
+	/** Parses keyLED text, including a paste, into a flat time-ordered event list. */
+	fun parseText(text: String): List<TimedEvent> {
 		var t = 0
 		val events = mutableListOf<TimedEvent>()
-		file.readLines().forEach { raw ->
+		text.lineSequence().forEach { raw ->
 			val line = raw.trim()
 			if (line.isEmpty()) return@forEach
 			val tok = line.split(Regex("\\s+"))
