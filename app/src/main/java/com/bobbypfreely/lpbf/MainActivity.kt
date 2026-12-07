@@ -17,7 +17,9 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.content.pm.PackageManager
 import android.widget.Toast
+import androidx.core.app.ActivityCompat
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.ViewModelProvider
@@ -99,7 +101,7 @@ class MainActivity : AppCompatActivity() {
 			override fun onDisconnected() { viewModel.setConnectedDeviceName(null) }
 		}
 		FlightWallBridge.register(this)
-		FlightWallBridge.connect(this)
+		connectFlightWall()
 		val usbFilter = IntentFilter(MidiConnection.USB_PERMISSION)
 		if (Build.VERSION.SDK_INT >= 33) {
 			registerReceiver(usbReceiver, usbFilter, RECEIVER_NOT_EXPORTED)
@@ -220,7 +222,7 @@ class MainActivity : AppCompatActivity() {
 				ProjectViewModel.TopAction.EXPORT -> exportUnipack()
 				ProjectViewModel.TopAction.USB -> {
 					val midiMsg = MidiConnection.reconnect(this)
-					val fwMsg = FlightWallBridge.connect(this)
+					val fwMsg = connectFlightWall()
 					AlertDialog.Builder(this)
 						.setTitle("Connection Status")
 						.setMessage("MIDI: $midiMsg\nFlightWall: $fwMsg")
@@ -266,6 +268,21 @@ class MainActivity : AppCompatActivity() {
 			updateCenterInsets()
 		}
 		updateCenterInsets(); updateModeChrome()
+	}
+
+	private fun connectFlightWall(): String {
+		if (!FlightWallBridge.hasNetworkPermission(this)) {
+			ActivityCompat.requestPermissions(this, arrayOf(FlightWallBridge.requiredPermission()), 4048)
+			return "Asking for network permission"
+		}
+		return FlightWallBridge.connect(this)
+	}
+
+	override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+		super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+		if (requestCode == 4048 && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+			FlightWallBridge.connect(this)
+		}
 	}
 
 	override fun onPause() {

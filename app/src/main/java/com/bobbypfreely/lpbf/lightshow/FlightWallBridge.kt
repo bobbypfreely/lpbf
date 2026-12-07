@@ -1,12 +1,15 @@
 package com.bobbypfreely.lpbf.lightshow
 
-import android.app.AlertDialog
 import android.content.Context
+import android.content.pm.PackageManager
 import android.hardware.usb.UsbConstants
 import android.hardware.usb.UsbDevice
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.os.Build
+import android.util.Log
 import com.bobbypfreely.lpbf.manager.LaunchpadColor
 import java.net.DatagramPacket
 import java.net.DatagramSocket
@@ -22,6 +25,10 @@ object FlightWallBridge {
     private const val DEFAULT_HOST_IP = "192.168.4.1"
     private const val DEFAULT_UDP_PORT = 4048
     private const val ESP32_VID = 0x303A
+    private const val TAG = "FlightWall"
+    const val NEED_PERMISSION = "NEED_PERMISSION"
+
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     private var appContext: Context? = null
     private var connectivityManager: ConnectivityManager? = null
@@ -57,6 +64,14 @@ object FlightWallBridge {
         registered = true
     }
 
+    fun requiredPermission(): String =
+        if (Build.VERSION.SDK_INT >= 33) android.Manifest.permission.NEARBY_WIFI_DEVICES
+        else android.Manifest.permission.ACCESS_FINE_LOCATION
+
+    fun hasNetworkPermission(context: Context): Boolean {
+        return context.checkSelfPermission(requiredPermission()) == PackageManager.PERMISSION_GRANTED
+    }
+
     fun unregister() {
         disconnect()
         registered = false
@@ -76,23 +91,16 @@ object FlightWallBridge {
         return false
     }
 
-    private fun findWifiNetwork(cm: ConnectivityManager): Network? {
-        @Suppress("DEPRECATION")
-        for (net in cm.allNetworks) {
-            val caps = cm.getNetworkCapabilities(net) ?: continue
-            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
-                return net
-            }
-        }
-        return null
-    }
-
     /**
-     * Binds a UDP socket to the active Wi-Fi network and targets the ESP32-S3 FlightWall Mini.
-     * Uses read-only ConnectivityManager lookup so CHANGE_NETWORK_STATE / WRITE_SETTINGS are not needed.
+     * Ask Android for the FlightWall Wi-Fi even though that network has no internet
+     * and loses the default-network vote. The socket is bound to that network only.
      */
     fun connect(context: Context): String {
         register(context)
+        if (!hasNetworkPermission(context)) {
+            Log.i(TAG, "network permission missing: ${requiredPermission()}")
+            return NEED_PERMISSION
+        }
         val cm = connectivityManager ?: return "Wi-Fi service unavailable"
 
         if (isConnected && udpSocket != null) {
@@ -100,19 +108,51 @@ object FlightWallBridge {
             return "FlightWall already connected (cleared)"
         }
 
-        val wifiNetwork = findWifiNetwork(cm)
-            ?: return "Connect phone to FlightWall Wi-Fi first"
+        findLocalWifi(cm)?.let { return openSocket(it) }
 
+        val request = NetworkRequest.Builder()
+            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+            .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .build()
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                Log.i(TAG, "FlightWall network available")
+                openSocket(network)
+            }
+
+            override fun onUnavailable() {
+                Log.w(TAG, "FlightWall network unavailable")
+                disconnect()
+            }
+        }
+        networkCallback?.let { old ->
+            try { cm.unregisterNetworkCallback(old) } catch (_: Exception) {}
+        }
+        networkCallback = callback
+        return try {
+            cm.requestNetwork(request, callback)
+            "Asking Android to use the FlightWall Wi-Fi"
+        } catch (e: Exception) {
+            Log.e(TAG, "requestNetwork failed", e)
+            "Network request failed: ${e.javaClass.simpleName}"
+        }
+    }
+
+    private fun findLocalWifi(cm: ConnectivityManager): Network? {
+        @Suppress("DEPRECATION")
+        for (net in cm.allNetworks) {
+            val caps = cm.getNetworkCapabilities(net) ?: continue
+            if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) continue
+            if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) return net
+        }
+        return null
+    }
+
+    private fun openSocket(network: Network): String {
         return try {
             udpSocket?.close()
             val socket = DatagramSocket()
-            var bindNote = "wifi-bound"
-            try {
-                wifiNetwork.bindSocket(socket)
-            } catch (bindErr: Exception) {
-                bindNote = "unbound (${bindErr.javaClass.simpleName})"
-            }
-
+            network.bindSocket(socket)
             udpSocket = socket
             targetAddress = InetAddress.getByAddress(
                 hostIp.split(".").map { it.toInt().toByte() }.toByteArray()
@@ -120,18 +160,12 @@ object FlightWallBridge {
             isConnected = true
             onStatusChanged?.invoke(true)
             clear()
-            "Connected ($hostIp:$udpPort, $bindNote)"
+            Log.i(TAG, "UDP bound $hostIp:$udpPort")
+            "Connected ($hostIp:$udpPort)"
         } catch (e: Exception) {
+            Log.e(TAG, "UDP bind failed", e)
             disconnect()
-            val fullError = "${e.javaClass.name}: ${e.message}"
-            try {
-                AlertDialog.Builder(context)
-                    .setTitle("FlightWall Wi-Fi Error")
-                    .setMessage(fullError)
-                    .setPositiveButton("OK", null)
-                    .show()
-            } catch (_: Exception) {}
-            "Err: ${e.javaClass.simpleName}"
+            "UDP failed: ${e.javaClass.simpleName}"
         }
     }
 
@@ -180,6 +214,10 @@ object FlightWallBridge {
 
     fun disconnect() {
         val wasConnected = isConnected || udpSocket != null
+        networkCallback?.let { callback ->
+            try { connectivityManager?.unregisterNetworkCallback(callback) } catch (_: Exception) {}
+        }
+        networkCallback = null
         try { udpSocket?.close() } catch (_: Exception) {}
         udpSocket = null
         targetAddress = null
@@ -197,7 +235,8 @@ object FlightWallBridge {
             try {
                 val packet = DatagramPacket(bytes, bytes.size, address, udpPort)
                 socket.send(packet)
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                Log.w(TAG, "UDP send failed", e)
             }
         }
     }
