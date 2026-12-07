@@ -262,6 +262,28 @@ class ProjectViewModel : ViewModel(), PadInputListener {
 		}
 	}
 
+	/** Places Ableton slices in order. Each cut's button is the drum-rack pad, not the next one. */
+	fun applyAlsCuts(cuts: List<com.bobbypfreely.lpbf.waveform.AlsReader.LaidCut>): Int {
+		val session = _markingSession.value ?: return 0
+		val duration = _decodedAudio.value?.totalDurationMs ?: return 0
+		var placed = 0
+		for (cut in cuts) {
+			if (session.lastMarkMs() >= duration) break
+			val end = cut.endMs.coerceIn(session.lastMarkMs() + 1, duration)
+			if (end <= session.lastMarkMs()) continue
+			val button = cut.pad?.let { com.bobbypfreely.lpbf.marking.ButtonRef(it.chain, it.x, it.y) }
+			val index = when (val result = session.recordMark(end, button)) {
+				is com.bobbypfreely.lpbf.marking.MarkingSession.RecordResult.Committed -> result.segmentIndex
+				is com.bobbypfreely.lpbf.marking.MarkingSession.RecordResult.ExceedsCap ->
+					session.resolveCapPlaceAnyway(end, button).segmentIndex
+			}
+			if (cut.pattern != null) session.assignPattern(index, cut.pattern)
+			if (button != null) placed++
+		}
+		notifySegmentsChanged()
+		return placed
+	}
+
 	enum class PlaceMode { EDIT, PLAY, HYBRID }
 	enum class UiMode { PLAY, EDIT, HYBRID, LIGHTS }
 

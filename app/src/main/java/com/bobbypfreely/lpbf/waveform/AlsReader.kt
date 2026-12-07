@@ -1,6 +1,8 @@
 package com.bobbypfreely.lpbf.waveform
 
 import android.util.Xml
+import com.bobbypfreely.lpbf.lightshow.Keyframe
+import com.bobbypfreely.lpbf.lightshow.Pattern
 import org.xmlpull.v1.XmlPullParser
 import java.io.BufferedInputStream
 import java.io.File
@@ -228,6 +230,104 @@ object AlsReader {
 			marks = marks,
 			lightEvents = lightEvents,
 			warnings = warnings,
+		)
+	}
+
+	/** One slice of the song. [endMs] is the mark that closes it. [pad] null is a gap. */
+	data class LaidCut(
+		val endMs: Int,
+		val pad: PadCoord?,
+		val pattern: Pattern?,
+	)
+
+	data class PressLayout(
+		val cuts: List<LaidCut>,
+		val mapped: Int,
+		val skippedOverlap: Int,
+		val lightsUsed: Int,
+	)
+
+	/**
+	 * Turn drum-rack notes into playable slices.
+	 * Pitch 60 / C4 is the bottom-left pad. Note length is beats already converted to ms.
+	 * A light that starts on that press keeps its length until the next press, so it can
+	 * outlast the sample without moving the next one.
+	 * Returns an empty layout when no note maps to a pad.
+	 */
+	fun layoutPresses(result: AlsReadResult, trackDurationMs: Int): PressLayout {
+		if (trackDurationMs <= 1) return PressLayout(emptyList(), 0, 0, 0)
+		val presses = result.marks.mapNotNull { mark ->
+			val note = mark.midiNote ?: return@mapNotNull null
+			val pad = midiNoteToPad(note) ?: return@mapNotNull null
+			if (mark.timeMs <= 0 || mark.timeMs >= trackDurationMs) return@mapNotNull null
+			mark to pad
+		}.sortedBy { it.first.timeMs }
+		if (presses.isEmpty()) return PressLayout(emptyList(), 0, 0, 0)
+
+		val lights = result.lightEvents.sortedBy { it.startMs }
+		var lightCursor = 0
+		var lightsUsed = 0
+		var skipped = 0
+		val cuts = mutableListOf<LaidCut>()
+		var cursor = 0
+		for (i in presses.indices) {
+			val (mark, pad) = presses[i]
+			val start = mark.timeMs
+			if (start < cursor) {
+				skipped++
+				continue
+			}
+			if (start > cursor) cuts.add(LaidCut(start, null, null))
+			val nextStart = (i + 1 until presses.size)
+				.map { presses[it].first.timeMs }
+				.firstOrNull { it > start }
+				?: trackDurationMs
+			val naturalEnd = if (mark.durationMs > 0) mark.timeMs + mark.durationMs else start + 1
+			val windowEnd = minOf(naturalEnd, nextStart).coerceAtLeast(start + 1)
+			while (lightCursor < lights.size && lights[lightCursor].startMs < start) lightCursor++
+			val owned = mutableListOf<LightEvent>()
+			var lightEnd = naturalEnd
+			var j = lightCursor
+			while (j < lights.size && lights[j].startMs < windowEnd) {
+				owned.add(lights[j])
+				lightEnd = maxOf(lightEnd, lights[j].startMs + lights[j].durationMs)
+				j++
+			}
+			lightCursor = j
+			lightsUsed += owned.size
+			val end = minOf(maxOf(naturalEnd, lightEnd), nextStart).coerceIn(start + 1, trackDurationMs)
+			val pattern = patternFor(owned, start, end - start)
+				?: pressColor(pad, mark.velocity)
+			cuts.add(LaidCut(end, pad, pattern))
+			cursor = end
+		}
+		if (cursor < trackDurationMs) cuts.add(LaidCut(trackDurationMs, null, null))
+		return PressLayout(cuts, presses.size - skipped, skipped, lightsUsed)
+	}
+
+	private fun patternFor(events: List<LightEvent>, segStart: Int, segDuration: Int): Pattern? {
+		if (events.isEmpty() || segDuration <= 0) return null
+		val frames = ArrayList<Keyframe>(events.size * 2)
+		for (event in events) {
+			val on = ((event.startMs - segStart).toFloat() / segDuration).coerceIn(0f, 1f)
+			val off = ((event.startMs + event.durationMs - segStart).toFloat() / segDuration).coerceIn(on, 1f)
+			val velocity = event.colorIndex.coerceIn(1, 127)
+			frames.add(Keyframe(on, event.x, event.y, true, velocity))
+			if (off > on) frames.add(Keyframe(off, event.x, event.y, false, 1))
+		}
+		return if (frames.isEmpty()) null else Pattern("als", frames)
+	}
+
+	/** No separate light track: the note velocity is the pad color for that press. */
+	private fun pressColor(pad: PadCoord, velocity: Int): Pattern? {
+		val color = velocity.coerceIn(0, 127)
+		if (color <= 0) return null
+		return Pattern(
+			"als",
+			listOf(
+				Keyframe(0f, pad.x, pad.y, true, color),
+				Keyframe(1f, pad.x, pad.y, false, 1),
+			),
 		)
 	}
 

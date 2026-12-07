@@ -3,8 +3,6 @@ package com.bobbypfreely.lpbf.waveform
 import android.app.AlertDialog
 import android.net.Uri
 import android.os.Bundle
-import android.text.SpannableString
-import android.text.style.ForegroundColorSpan
 import android.view.View
 import android.widget.Button
 import android.widget.PopupMenu
@@ -395,9 +393,7 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 		popup.menu.add(0, 3, 2, "Import pack (zip)")
 		popup.menu.add(0, 4, 3, "Import folder")
 		popup.menu.add(0, 5, 4, "Import pre-cut clips")
-		val soon = SpannableString("Import Ableton project (coming very soon)")
-		soon.setSpan(ForegroundColorSpan(0xFF666677.toInt()), 0, soon.length, 0)
-		popup.menu.add(0, 6, 5, soon).isEnabled = false
+		popup.menu.add(0, 6, 5, "Import Ableton project")
 		popup.menu.add(0, 7, 6, "Exit")
 		popup.setOnMenuItemClickListener { item ->
 			when (item.itemId) {
@@ -406,6 +402,7 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 				3 -> pickUnipack.launch(arrayOf("application/zip", "application/x-zip-compressed", "*/*"))
 				4 -> pickUnipackFolder.launch(null)
 				5 -> pickPreCutTracks.launch(arrayOf("audio/*"))
+				6 -> pickAbletonProject.launch(null)
 				7 -> activity?.finish()
 			}
 			true
@@ -607,21 +604,24 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 					viewModel.setDecodedAudio(decoded, stableAudio.absolutePath)
 					pruneOldImports(stableAudio.absolutePath)
 
-					// Place cut marks at note/clip times (already ms, sorted unique)
-					var placed = 0
-					for (mark in result.marks) {
-						val t = mark.timeMs
-						if (t <= 0) continue
-						if (t >= decoded.totalDurationMs) continue
-						val before = viewModel.markingSession.value?.segmentCount ?: 0
-						viewModel.dropMark(t)
-						val after = viewModel.markingSession.value?.segmentCount ?: 0
-						if (after > before) placed++
-					}
-					// Close last segment to end of track if we have marks
-					val session = viewModel.markingSession.value
-					if (session != null && session.segmentCount > 0 && session.lastMarkMs() < decoded.totalDurationMs) {
-						viewModel.dropMark(decoded.totalDurationMs)
+					val layout = AlsReader.layoutPresses(result, decoded.totalDurationMs)
+					val placed = if (layout.cuts.isNotEmpty()) {
+						viewModel.applyAlsCuts(layout.cuts)
+					} else {
+						var count = 0
+						for (mark in result.marks) {
+							val t = mark.timeMs
+							if (t <= 0 || t >= decoded.totalDurationMs) continue
+							val before = viewModel.markingSession.value?.segmentCount ?: 0
+							viewModel.dropMark(t)
+							val after = viewModel.markingSession.value?.segmentCount ?: 0
+							if (after > before) count++
+						}
+						val session = viewModel.markingSession.value
+						if (session != null && session.segmentCount > 0 && session.lastMarkMs() < decoded.totalDurationMs) {
+							viewModel.dropMark(decoded.totalDurationMs)
+						}
+						count
 					}
 
 					val warnBody = result.warnings.joinToString("; ")
@@ -630,17 +630,16 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 					} else {
 						" Warnings: " + if (warnBody.length > 400) warnBody.take(400) + "..." else warnBody
 					}
-					val lightNote = if (result.lightEvents.isEmpty()) {
-						""
+					val mapped = if (layout.cuts.isEmpty()) {
+						"no drum-rack notes, $placed time mark(s)"
 					} else {
-						", ${result.lightEvents.size} light event(s)"
+						"${layout.mapped} pad press(es), $placed on the grid, ${layout.lightsUsed} light event(s)" +
+							if (layout.skippedOverlap > 0) ", ${layout.skippedOverlap} overlap(s) skipped" else ""
 					}
-					statusText.text =
-						"Ableton '${result.title}' ${result.bpm} BPM, " +
-							"${result.marks.size} mark(s) ($placed on waveform)$lightNote.$warn"
+					statusText.text = "Ableton '${result.title}' ${result.bpm} BPM, $mapped.$warn"
 					viewModel.logDebug(
-						"Als import: bpm=${result.bpm} marks=${result.marks.size} placed=$placed " +
-							"lights=${result.lightEvents.size} audio=${audio.name}"
+						"Als import: bpm=${result.bpm} marks=${result.marks.size} mapped=${layout.mapped} " +
+							"placed=$placed lights=${layout.lightsUsed} audio=${audio.name}"
 					)
 				}
 			} catch (e: Exception) {
