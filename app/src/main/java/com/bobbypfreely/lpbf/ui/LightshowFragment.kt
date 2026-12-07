@@ -304,90 +304,90 @@ class LightshowFragment : Fragment(R.layout.fragment_lightshow) {
 			corners.removeAt(0)
 			corners.add(key)
 		}
-		statusText.text = "Tricks: ${corners.size} corner(s). Fill and Run need 2. Edge needs 4."
+		statusText.text = "Tricks: ${corners.size} corner(s). Two corners set the box."
+		shapeNote = null
 		refresh()
 	}
 
 	private fun fillCorners(stepped: Boolean) {
-		if (corners.size < 2) {
+		val box = selectedBox() ?: run {
 			statusText.text = "Tap two corners first"
 			return
 		}
-		val pads = boxPads(corners[0], corners[1])
-		if (pads.isEmpty()) return
+		val pads = cellsIn(box)
 		rememberUndo()
+		events.clear()
 		val color = viewModel.currentColorVelocity()
 		if (!stepped) {
-			val at = selectedStartMs ?: 0
-			selectedStartMs = at
-			for ((x, y) in pads) {
-				events.removeAll { it.x == x && it.y == y && it.startMs == at }
-				events.add(EditEvent(x, y, color, at, stepMs))
-			}
+			selectedStartMs = 0
+			for ((x, y) in pads) events.add(EditEvent(x, y, color, 0, stepMs))
 		} else {
-			var at = selectedStartMs ?: 0
+			var at = 0
 			for ((x, y) in pads) {
 				events.add(EditEvent(x, y, color, at, stepMs))
 				at += stepMs
 			}
-			selectedStartMs = (at - stepMs).coerceAtLeast(0)
+			selectedStartMs = 0
 		}
 		events.sortBy { it.startMs }
-		savePattern(staySelected = true)
+		savePattern(staySelected = true, nameOverride = if (stepped) "run" else "fill")
+		shapeNote = "${if (stepped) "Run" else "Fill"} ${box.width}x${box.height} (${pads.size} pads)"
 		refresh()
 	}
 
 	private fun runBorder() {
-		if (corners.size < 4) {
-			statusText.text = "Tap 4 corners for a running border"
+		val box = selectedBox() ?: run {
+			statusText.text = "Tap two corners first"
 			return
 		}
-		val pads = mutableListOf<Pair<Int, Int>>()
-		for (i in corners.indices) {
-			val segment = gridLine(corners[i], corners[(i + 1) % corners.size])
-			if (pads.isNotEmpty() && segment.isNotEmpty()) pads.addAll(segment.drop(1))
-			else pads.addAll(segment)
-		}
-		if (pads.isEmpty()) return
+		val pads = perimeter(box)
 		rememberUndo()
+		events.clear()
 		val color = viewModel.currentColorVelocity()
-		var at = selectedStartMs ?: 0
+		var at = 0
 		for ((x, y) in pads) {
 			events.add(EditEvent(x, y, color, at, stepMs))
 			at += stepMs
 		}
-		selectedStartMs = (at - stepMs).coerceAtLeast(0)
+		selectedStartMs = 0
 		events.sortBy { it.startMs }
-		savePattern(staySelected = true)
+		savePattern(staySelected = true, nameOverride = "edge")
+		shapeNote = "Edge ${box.width}x${box.height} (${pads.size} pads)"
 		refresh()
 	}
 
-	private fun boxPads(a: Pair<Int, Int>, b: Pair<Int, Int>): List<Pair<Int, Int>> {
-		val pads = mutableListOf<Pair<Int, Int>>()
-		val xStep = if (b.first >= a.first) 1 else -1
-		val yStep = if (b.second >= a.second) 1 else -1
-		var y = a.second
-		while (true) {
-			var x = a.first
-			while (true) {
-				pads.add(x to y)
-				if (x == b.first) break
-				x += xStep
-			}
-			if (y == b.second) break
-			y += yStep
+	private data class PadBox(val left: Int, val top: Int, val right: Int, val bottom: Int) {
+		val width: Int get() = right - left + 1
+		val height: Int get() = bottom - top + 1
+	}
+
+	private var shapeNote: String? = null
+
+	private fun selectedBox(): PadBox? {
+		if (corners.size < 2) return null
+		val xs = corners.map { it.first.coerceIn(0, 7) }
+		val ys = corners.map { it.second.coerceIn(0, 7) }
+		return PadBox(xs.min(), ys.min(), xs.max(), ys.max())
+	}
+
+	private fun cellsIn(box: PadBox): List<Pair<Int, Int>> {
+		val pads = ArrayList<Pair<Int, Int>>(box.width * box.height)
+		for (y in box.top..box.bottom) {
+			for (x in box.left..box.right) pads.add(x to y)
 		}
 		return pads
 	}
 
-	private fun gridLine(a: Pair<Int, Int>, b: Pair<Int, Int>): List<Pair<Int, Int>> {
-		val pads = mutableListOf(a)
-		var x = a.first
-		var y = a.second
-		while (x != b.first || y != b.second) {
-			if (x != b.first) x += if (b.first > x) 1 else -1
-			else y += if (b.second > y) 1 else -1
-			pads.add(x to y)
+	/** Outline only. Does not light the pads inside the box. */
+	private fun perimeter(box: PadBox): List<Pair<Int, Int>> {
+		val pads = mutableListOf<Pair<Int, Int>>()
+		for (x in box.left..box.right) pads.add(x to box.top)
+		for (y in box.top + 1..box.bottom) pads.add(box.right to y)
+		if (box.bottom != box.top) {
+			for (x in box.right - 1 downTo box.left) pads.add(x to box.bottom)
+		}
+		if (box.right != box.left) {
+			for (y in box.bottom - 1 downTo box.top + 1) pads.add(box.left to y)
 		}
 		return pads
 	}
@@ -875,6 +875,9 @@ class LightshowFragment : Fragment(R.layout.fragment_lightshow) {
 			if (button != null) append(" pad (${button.x + 1},${button.y + 1})")
 			if (patternName != null) append(" [$patternName]")
 			if (viewModel.lightTricks.value == true) append("  | tricks ${corners.size}")
+			val box = if (viewModel.lightTricks.value == true) selectedBox() else null
+			if (box != null) append("  | box ${box.width}x${box.height}")
+			if (shapeNote != null) append("  | $shapeNote")
 			append(groupHint)
 		}
 
