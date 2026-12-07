@@ -225,8 +225,8 @@ class LightshowFragment : Fragment(R.layout.fragment_lightshow) {
 
 	private fun buildTricksRow() {
 		tricksRow.removeAllViews()
-		val top = LinearLayout(requireContext()).apply { orientation = LinearLayout.HORIZONTAL }
-		val bottom = LinearLayout(requireContext()).apply { orientation = LinearLayout.HORIZONTAL }
+		val top = trickLine()
+		val bottom = trickLine()
 		top.addView(fitButton("Undo") { undoLed() })
 		top.addView(fitButton("Fill") { fillCorners(stepped = false) })
 		top.addView(fitButton("Run") { fillCorners(stepped = true) })
@@ -235,6 +235,16 @@ class LightshowFragment : Fragment(R.layout.fragment_lightshow) {
 		bottom.addView(fitButton("Paste") { pasteKeyLed() })
 		tricksRow.addView(top)
 		tricksRow.addView(bottom)
+	}
+
+	private fun trickLine(): LinearLayout {
+		return LinearLayout(requireContext()).apply {
+			orientation = LinearLayout.HORIZONTAL
+			layoutParams = LinearLayout.LayoutParams(
+				LinearLayout.LayoutParams.MATCH_PARENT,
+				LinearLayout.LayoutParams.WRAP_CONTENT,
+			)
+		}
 	}
 
 	private fun updateTricksVisibility() {

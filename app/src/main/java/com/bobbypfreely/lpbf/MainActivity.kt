@@ -162,13 +162,15 @@ class MainActivity : AppCompatActivity() {
 		}
 		findViewById<View?>(R.id.btnTopMap)?.setOnClickListener {
 			viewModel.enterUiMode(ProjectViewModel.UiMode.EDIT)
-			setRightOpen(true); setLeftOpen(false)
+			setRightOpen(true); setLeftOpen(false); setBottomOpen(false)
 		}
 		findViewById<View?>(R.id.btnTopLights)?.setOnClickListener {
 			viewModel.enterUiMode(ProjectViewModel.UiMode.LIGHTS)
-			setLeftOpen(true); setRightOpen(false)
+			setLeftOpen(true); setRightOpen(false); setBottomOpen(false)
 		}
-		findViewById<View?>(R.id.btnTopWave)?.setOnClickListener { setBottomOpen(true) }
+		findViewById<View?>(R.id.btnTopWave)?.setOnClickListener {
+			setLeftOpen(false); setRightOpen(false); setBottomOpen(true)
+		}
 		findViewById<View?>(R.id.btnModeHybrid)?.setOnClickListener {
 			viewModel.enterUiMode(ProjectViewModel.UiMode.HYBRID)
 		}
@@ -198,7 +200,10 @@ class MainActivity : AppCompatActivity() {
 			if (ev == null || ev.seq == lastTopKeySeq) return@observe
 			lastTopKeySeq = ev.seq
 			when (ev.action) {
-				ProjectViewModel.TopAction.WAVE -> if (!bottomOpen) setBottomOpen(true)
+				ProjectViewModel.TopAction.WAVE -> {
+					setLeftOpen(false); setRightOpen(false)
+					if (!bottomOpen) setBottomOpen(true)
+				}
 				ProjectViewModel.TopAction.PLAY -> {
 					stopAutoPlaySequence()
 					setLeftOpen(false); setRightOpen(false); setBottomOpen(false)
@@ -421,10 +426,17 @@ class MainActivity : AppCompatActivity() {
 		})
 		when (m) {
 			ProjectViewModel.UiMode.PLAY -> { }
-			ProjectViewModel.UiMode.EDIT -> { if (!rightOpen) setRightOpen(true); if (leftOpen) setLeftOpen(false) }
+			ProjectViewModel.UiMode.EDIT -> {
+				if (!rightOpen) setRightOpen(true)
+				if (leftOpen) setLeftOpen(false)
+				if (bottomOpen) setBottomOpen(false)
+			}
 			ProjectViewModel.UiMode.HYBRID -> { }
 			ProjectViewModel.UiMode.LIGHTS -> {
-				if (!leftOpen) setLeftOpen(true); if (rightOpen) setRightOpen(false); ensureLightshowFragment()
+				if (!leftOpen) setLeftOpen(true)
+				if (rightOpen) setRightOpen(false)
+				if (bottomOpen) setBottomOpen(false)
+				ensureLightshowFragment()
 			}
 		}
 		refreshSideLists()

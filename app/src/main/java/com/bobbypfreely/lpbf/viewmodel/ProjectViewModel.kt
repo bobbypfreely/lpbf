@@ -795,11 +795,12 @@ class ProjectViewModel : ViewModel(), PadInputListener {
 				deselectLightshowSegment()
 				enterUiMode(UiMode.LIGHTS)
 				emitTop(TopAction.LIGHTS)
-			} else if (_selectedLightshowSegment.value == null) {
-				selectFirstLightCut()
+			} else if (_lightTricks.value != true) {
+				if (_selectedLightshowSegment.value == null) selectFirstLightCut()
+				setLightTricks(true)
 				emitTop(TopAction.LIGHT_EDIT)
 			} else {
-				setLightTricks(_lightTricks.value != true)
+				setLightTricks(false)
 				emitTop(TopAction.LIGHT_EDIT)
 			}
 			3 -> if (_uiMode.value != UiMode.EDIT) {
