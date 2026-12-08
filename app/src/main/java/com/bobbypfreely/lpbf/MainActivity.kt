@@ -31,6 +31,7 @@ import com.bobbypfreely.lpbf.ui.MidiControllerBridge
 import com.bobbypfreely.lpbf.ui.VirtualLaunchpadGridView
 import com.bobbypfreely.lpbf.viewmodel.ProjectViewModel
 import com.bobbypfreely.lpbf.waveform.MarkAndCutFragment
+import kotlin.concurrent.thread
 
 /**
  * Shell with no side/bottom pills. Top bar first-press opens drawers.
@@ -93,6 +94,10 @@ class MainActivity : AppCompatActivity() {
 				}.setNegativeButton("Dismiss") { _, _ -> CrashLogger.clear(this) }.show()
 		}
 		viewModel = ViewModelProvider(this)[ProjectViewModel::class.java]
+		thread(name = "lpbf-unipack-library") {
+			val added = com.bobbypfreely.lpbf.lightshow.UnipackLibrary.importAll(applicationContext)
+			if (added > 0) runOnUiThread { viewModel.notePresetsChanged() }
+		}
 		MidiConnection.controller = MidiControllerBridge(viewModel)
 		MidiConnection.connectionObserver = object : MidiConnection.ConnectionObserver {
 			override fun onConnected(snapshot: MidiConnection.ConnectedDeviceSnapshot) {
@@ -454,6 +459,11 @@ class MainActivity : AppCompatActivity() {
 				.replace(R.id.waveformPlaceholder, MarkAndCutFragment(), "mark_and_cut")
 				.commitNowAllowingStateLoss()
 		}
+	}
+
+	fun ledScriptText(): String {
+		if (!::ledEditor.isInitialized) return ""
+		return ledEditor.text?.toString().orEmpty()
 	}
 
 	fun setLedScriptOpen(open: Boolean) {

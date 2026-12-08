@@ -11,7 +11,7 @@ import java.io.File
  */
 object PatternShortcutStore {
 
-	private fun dir(context: Context): File =
+	fun dir(context: Context): File =
 		File(context.applicationContext.filesDir, "shortcuts").also { it.mkdirs() }
 
 	fun listUser(context: Context): List<String> {
@@ -33,17 +33,40 @@ object PatternShortcutStore {
 		}
 	}
 
-	fun save(context: Context, pattern: Pattern): Boolean {
+	fun save(context: Context, pattern: Pattern, signature: String? = null): Boolean {
 		val name = sanitize(pattern.name)
 		if (name.isBlank()) return false
 		return try {
+			val json = toJson(pattern)
+			if (!signature.isNullOrBlank()) json.put("sig", signature)
 			val f = File(dir(context), "$name.json")
-			f.writeText(toJson(pattern).toString())
+			f.writeText(json.toString())
 			true
 		} catch (_: Exception) {
 			false
 		}
 	}
+
+	/** Content keys already stored, so the same light is not added twice. */
+	fun signatures(context: Context): Set<String> {
+		val out = HashSet<String>()
+		val d = dir(context)
+		d.listFiles()?.filter { it.isFile && it.name.endsWith(".json") }?.forEach { f ->
+			try {
+				val o = JSONObject(f.readText())
+				val sig = o.optString("sig", "")
+				if (sig.isNotEmpty()) out.add(sig)
+				else out.add(fingerprint(fromJson(o)))
+			} catch (_: Exception) {
+			}
+		}
+		return out
+	}
+
+	fun fingerprint(pattern: Pattern): String =
+		pattern.keyframes.joinToString(";") { k ->
+			"${"%.4f".format(k.t)},${k.x},${k.y},${if (k.on) 1 else 0},${k.velocity}"
+		}
 
 	fun delete(context: Context, name: String): Boolean {
 		val f = File(dir(context), sanitize(name) + ".json")

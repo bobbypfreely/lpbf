@@ -639,6 +639,13 @@ class ProjectViewModel : ViewModel(), PadInputListener {
 	fun listPatternShortcuts(context: android.content.Context): List<com.bobbypfreely.lpbf.lightshow.Pattern> =
 		com.bobbypfreely.lpbf.lightshow.PatternShortcutStore.allAvailable(context)
 
+	private val _presetLibraryVersion = MutableLiveData(0)
+	val presetLibraryVersion: LiveData<Int> = _presetLibraryVersion
+
+	fun notePresetsChanged() {
+		_presetLibraryVersion.value = (_presetLibraryVersion.value ?: 0) + 1
+	}
+
 	fun saveCurrentPatternAsShortcut(context: android.content.Context, name: String): Boolean {
 		val session = _markingSession.value ?: return false
 		val index = _selectedLightshowSegment.value ?: return false

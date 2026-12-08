@@ -148,6 +148,7 @@ class LightshowFragment : Fragment(R.layout.fragment_lightshow) {
 			updateTricksVisibility()
 			refresh()
 		}
+		viewModel.presetLibraryVersion.observe(viewLifecycleOwner) { reloadPresetNames() }
 	}
 
 	override fun onResume() {
@@ -203,16 +204,24 @@ class LightshowFragment : Fragment(R.layout.fragment_lightshow) {
 		timeRow.addView(fitButton("Next") { addTime() })
 		timeRow.addView(fitButton("Clear") { clearAll() })
 		timeRow.addView(fitButton("Script") {
-			scriptOpen = !scriptOpen
-			if (scriptOpen && events.isNotEmpty()) savePattern(staySelected = true)
-			(activity as? MainActivity)?.setLedScriptOpen(scriptOpen)
+			val host = activity as? MainActivity
+			if (scriptOpen) {
+				val text = host?.ledScriptText().orEmpty()
+				scriptOpen = false
+				host?.setLedScriptOpen(false)
+				if (text.isNotBlank()) applyScript(text)
+			} else {
+				scriptOpen = true
+				if (events.isNotEmpty()) savePattern(staySelected = true)
+				host?.setLedScriptOpen(true)
+			}
 		})
 	}
 
-	private fun fitButton(label: String, onClick: () -> Unit): Button {
+	private fun fitButton(label: String, textSp: Float = 11f, onClick: () -> Unit): Button {
 		return Button(requireContext()).apply {
 			text = label
-			textSize = 11f
+			textSize = textSp
 			minWidth = 0
 			minimumWidth = 0
 			minHeight = 0
@@ -227,12 +236,12 @@ class LightshowFragment : Fragment(R.layout.fragment_lightshow) {
 		tricksRow.removeAllViews()
 		val top = trickLine()
 		val bottom = trickLine()
-		top.addView(fitButton("Undo") { undoLed() })
-		top.addView(fitButton("Fill") { fillCorners(stepped = false) })
-		top.addView(fitButton("Run") { fillCorners(stepped = true) })
-		bottom.addView(fitButton("Edge") { runBorder() })
-		bottom.addView(fitButton("Save") { saveAsPreset() })
-		bottom.addView(fitButton("Paste") { pasteKeyLed() })
+		top.addView(fitButton("Undo", 8f) { undoLed() })
+		top.addView(fitButton("Fill", 8f) { fillCorners() })
+		top.addView(fitButton("Run", 8f) { runLine() })
+		bottom.addView(fitButton("Edge", 8f) { runBorder() })
+		bottom.addView(fitButton("Save", 8f) { saveAsPreset() })
+		bottom.addView(fitButton("Paste", 8f) { pasteKeyLed() })
 		tricksRow.addView(top)
 		tricksRow.addView(bottom)
 	}
@@ -309,7 +318,7 @@ class LightshowFragment : Fragment(R.layout.fragment_lightshow) {
 		refresh()
 	}
 
-	private fun fillCorners(stepped: Boolean) {
+	private fun fillCorners() {
 		val box = selectedBox() ?: run {
 			statusText.text = "Tap two corners first"
 			return
@@ -318,20 +327,37 @@ class LightshowFragment : Fragment(R.layout.fragment_lightshow) {
 		rememberUndo()
 		events.clear()
 		val color = viewModel.currentColorVelocity()
-		if (!stepped) {
-			selectedStartMs = 0
-			for ((x, y) in pads) events.add(EditEvent(x, y, color, 0, stepMs))
-		} else {
-			var at = 0
-			for ((x, y) in pads) {
-				events.add(EditEvent(x, y, color, at, stepMs))
-				at += stepMs
-			}
-			selectedStartMs = 0
-		}
+		selectedStartMs = 0
+		for ((x, y) in pads) events.add(EditEvent(x, y, color, 0, stepMs))
 		events.sortBy { it.startMs }
-		savePattern(staySelected = true, nameOverride = if (stepped) "run" else "fill")
-		shapeNote = "${if (stepped) "Run" else "Fill"} ${box.width}x${box.height} (${pads.size} pads)"
+		savePattern(staySelected = true, nameOverride = "fill")
+		shapeNote = "Fill ${box.width}x${box.height} (${pads.size} pads)"
+		refresh()
+	}
+
+	/** First tap to last tap. Opposite corners run the diagonal, not the whole box. */
+	private fun runLine() {
+		if (corners.size < 2) {
+			statusText.text = "Tap two corners first"
+			return
+		}
+		val pads = linePads(corners.first(), corners.last())
+		if (pads.isEmpty()) return
+		rememberUndo()
+		events.clear()
+		val color = viewModel.currentColorVelocity()
+		var at = 0
+		for ((x, y) in pads) {
+			events.add(EditEvent(x, y, color, at, stepMs))
+			at += stepMs
+		}
+		selectedStartMs = 0
+		events.sortBy { it.startMs }
+		savePattern(staySelected = true, nameOverride = "run")
+		val a = corners.first()
+		val b = corners.last()
+		val diagonal = kotlin.math.abs(a.first - b.first) == kotlin.math.abs(a.second - b.second)
+		shapeNote = "${if (diagonal) "Diagonal" else "Line"} ${pads.size} pads"
 		refresh()
 	}
 
@@ -392,6 +418,33 @@ class LightshowFragment : Fragment(R.layout.fragment_lightshow) {
 		return pads
 	}
 
+	private fun linePads(a: Pair<Int, Int>, b: Pair<Int, Int>): List<Pair<Int, Int>> {
+		val pads = mutableListOf<Pair<Int, Int>>()
+		var x = a.first.coerceIn(0, 7)
+		var y = a.second.coerceIn(0, 7)
+		val x1 = b.first.coerceIn(0, 7)
+		val y1 = b.second.coerceIn(0, 7)
+		val dx = kotlin.math.abs(x1 - x)
+		val dy = kotlin.math.abs(y1 - y)
+		val sx = if (x < x1) 1 else -1
+		val sy = if (y < y1) 1 else -1
+		var err = dx - dy
+		while (true) {
+			pads.add(x to y)
+			if (x == x1 && y == y1) break
+			val e2 = 2 * err
+			if (e2 > -dy) {
+				err -= dy
+				x += sx
+			}
+			if (e2 < dx) {
+				err += dx
+				y += sy
+			}
+		}
+		return pads
+	}
+
 	private fun saveAsPreset() {
 		if (events.isEmpty()) {
 			statusText.text = "Nothing to save"
@@ -447,8 +500,33 @@ class LightshowFragment : Fragment(R.layout.fragment_lightshow) {
 			.show()
 	}
 
+	private fun applyScript(text: String) {
+		val segmentIndex = viewModel.selectedLightshowSegment.value
+		val session = viewModel.markingSession.value
+		if (segmentIndex == null || session == null) {
+			statusText.text = "Select a pad first"
+			return
+		}
+		val duration = session.segment(segmentIndex).durationMs.coerceAtLeast(1)
+		val parsed = eventsFromKeyLed(text, duration)
+		if (parsed.isEmpty()) {
+			statusText.text = "Couldn't read that script"
+			return
+		}
+		rememberUndo()
+		events.clear()
+		events.addAll(parsed)
+		selectedStartMs = events.firstOrNull()?.startMs ?: 0
+		savePattern(staySelected = true, nameOverride = "script")
+		shapeNote = "Script ${events.size} lights"
+		refresh()
+	}
+
 	private fun eventsFromKeyLed(text: String, durationMs: Int): List<EditEvent> {
-		val pattern = KeyLedReader.toPattern("pasted", KeyLedReader.parseText(text), durationMs) ?: return emptyList()
+		val raw = KeyLedReader.parseText(text)
+		if (raw.isEmpty()) return emptyList()
+		val span = maxOf(durationMs, raw.maxOf { it.atMs }).coerceAtLeast(1)
+		val pattern = KeyLedReader.toPattern("script", raw, span) ?: return emptyList()
 		return reconstructEvents(pattern, durationMs)
 	}
 
@@ -779,8 +857,10 @@ class LightshowFragment : Fragment(R.layout.fragment_lightshow) {
 
 		val keyframes = mutableListOf<Keyframe>()
 		events.forEach { ev ->
+			if (ev.startMs >= durationMs) return@forEach
 			val onT = (ev.startMs.toFloat() / durationMs).coerceIn(0f, 1f)
 			val offT = ((ev.startMs + ev.durationMs).toFloat() / durationMs).coerceIn(onT, 1f)
+			if (offT <= onT) return@forEach
 			keyframes.add(
 				Keyframe(
 					t = onT, x = ev.x, y = ev.y, on = true,

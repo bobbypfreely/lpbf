@@ -1002,7 +1002,35 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 				summary.append(" Warnings: ${read.warnings.joinToString("; ")}")
 			}
 			statusText.text = summary.toString()
+			askToKeepInLibrary(extractDir, read.info.title)
 		}
+	}
+
+	private fun askToKeepInLibrary(extractDir: java.io.File, title: String) {
+		if (!isAdded) return
+		AlertDialog.Builder(requireContext())
+			.setTitle("Save this pack in the library?")
+			.setMessage("'$title' stays on the phone. Next time the app opens, its lights become presets. A light that is already saved is skipped.")
+			.setPositiveButton("Save") { _, _ ->
+				val context = requireContext().applicationContext
+				statusText.text = "Saving '$title' into the library..."
+				thread(name = "lpbf-library-store") {
+					try {
+						val dest = com.bobbypfreely.lpbf.lightshow.UnipackLibrary.store(context, extractDir, title)
+						val added = com.bobbypfreely.lpbf.lightshow.UnipackLibrary.importPack(context, dest)
+						activity?.runOnUiThread {
+							viewModel.notePresetsChanged()
+							statusText.text = "Library kept '$title'. $added new light(s)."
+						}
+					} catch (e: Exception) {
+						activity?.runOnUiThread {
+							statusText.text = "Library save failed: ${e.message}"
+						}
+					}
+				}
+			}
+			.setNegativeButton("Not now", null)
+			.show()
 	}
 
 	private fun copyDocumentTreeToCache(context: android.content.Context, treeUri: Uri): java.io.File {
