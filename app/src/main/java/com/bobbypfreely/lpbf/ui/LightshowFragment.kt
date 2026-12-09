@@ -1,17 +1,21 @@
 package com.bobbypfreely.lpbf.ui
 
 import android.app.AlertDialog
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.Gravity
 import android.view.View
 import android.view.inputmethod.EditorInfo
-import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.Spinner
 import android.widget.TextView
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.activityViewModels
@@ -46,7 +50,8 @@ class LightshowFragment : Fragment(R.layout.fragment_lightshow) {
 	private lateinit var presetRow: LinearLayout
 	private lateinit var timeRow: LinearLayout
 	private lateinit var tricksRow: LinearLayout
-	private lateinit var presetSpinner: Spinner
+	private var presetStrip: LinearLayout? = null
+	private var selectedPresetIndex = 0
 
 	private val stepChoices = intArrayOf(100, 250, 500)
 	private var stepMs = 250
@@ -168,18 +173,21 @@ class LightshowFragment : Fragment(R.layout.fragment_lightshow) {
 		presetRow.removeAllViews()
 		presetPatterns.clear()
 		presetPatterns.addAll(viewModel.listPatternShortcuts(requireContext()))
-		presetSpinner = Spinner(requireContext()).apply {
+		val scroll = HorizontalScrollView(requireContext()).apply {
+			isHorizontalScrollBarEnabled = false
 			layoutParams = LinearLayout.LayoutParams(
 				LinearLayout.LayoutParams.MATCH_PARENT,
 				LinearLayout.LayoutParams.WRAP_CONTENT,
 			)
-			adapter = ArrayAdapter(
-				requireContext(),
-				android.R.layout.simple_spinner_dropdown_item,
-				presetPatterns.map { it.name },
-			)
 		}
-		presetRow.addView(presetSpinner)
+		val strip = LinearLayout(requireContext()).apply {
+			orientation = LinearLayout.HORIZONTAL
+			gravity = Gravity.CENTER_VERTICAL
+		}
+		presetStrip = strip
+		scroll.addView(strip)
+		presetRow.addView(scroll)
+		fillPresetStrip()
 		val actions = LinearLayout(requireContext()).apply {
 			orientation = LinearLayout.HORIZONTAL
 		}
@@ -191,6 +199,83 @@ class LightshowFragment : Fragment(R.layout.fragment_lightshow) {
 			})
 		}
 		presetRow.addView(actions)
+	}
+
+	private fun fillPresetStrip() {
+		val strip = presetStrip ?: return
+		strip.removeAllViews()
+		if (selectedPresetIndex !in presetPatterns.indices) selectedPresetIndex = 0
+		val density = resources.displayMetrics.density
+		val size = (40 * density).toInt()
+		val gap = (4 * density).toInt()
+		presetPatterns.forEachIndexed { index, pattern ->
+			val icon = ImageView(requireContext()).apply {
+				setImageBitmap(patternDots(pattern, (72 * density).toInt().coerceAtMost(128)))
+				layoutParams = LinearLayout.LayoutParams(size, size).apply {
+					marginEnd = gap
+				}
+				setPadding(gap, gap, gap, gap)
+				scaleType = ImageView.ScaleType.FIT_CENTER
+				setBackgroundColor(if (index == selectedPresetIndex) 0xFF2A2418.toInt() else 0xFF101018.toInt())
+				setOnClickListener {
+					selectedPresetIndex = index
+					fillPresetStrip()
+				}
+			}
+			strip.addView(icon)
+		}
+	}
+
+	/** Lit pads as dots, joined in the order they turn on. No labels. */
+	private fun patternDots(pattern: Pattern, px: Int): Bitmap {
+		val bmp = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
+		val canvas = Canvas(bmp)
+		canvas.drawColor(0xFF101018.toInt())
+		val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+		val step = px / 8f
+		val dim = step * 0.16f
+		paint.color = 0xFF2C2C3A.toInt()
+		for (row in 0 until 8) {
+			for (col in 0 until 8) {
+				canvas.drawCircle(col * step + step / 2f, row * step + step / 2f, dim, paint)
+			}
+		}
+		val ons = pattern.keyframes
+			.filter { it.on && it.x in 0..7 && it.y in 0..7 }
+			.sortedWith(compareBy({ (it.t * 1000).toInt() }, { it.x }, { it.y }))
+		var lastBucket = Int.MIN_VALUE
+		var last: Pair<Float, Float>? = null
+		paint.style = Paint.Style.STROKE
+		paint.strokeWidth = (step * 0.12f).coerceAtLeast(1.5f)
+		paint.color = 0xCCE8EAF0.toInt()
+		for (kf in ons) {
+			val at = centerOf(kf, step)
+			val bucket = (kf.t * 1000).toInt()
+			val sameMoment = bucket == lastBucket
+			val from = last
+			if (!sameMoment && from != null && from != at) {
+				canvas.drawLine(from.first, from.second, at.first, at.second, paint)
+			}
+			if (!sameMoment) last = at
+			lastBucket = bucket
+		}
+		paint.style = Paint.Style.FILL
+		val dot = step * 0.28f
+		for (kf in ons) {
+			val at = centerOf(kf, step)
+			val argb = kf.color ?: LaunchpadColor.ARGB.getOrElse(kf.velocity.coerceIn(0, 127)) {
+				LaunchpadColor.ARGB[3]
+			}.toInt()
+			paint.color = if (argb ushr 24 == 0) 0xFF000000.toInt() or (argb and 0x00FFFFFF) else argb
+			canvas.drawCircle(at.first, at.second, dot, paint)
+		}
+		return bmp
+	}
+
+	private fun centerOf(kf: Keyframe, step: Float): Pair<Float, Float> {
+		val col = kf.y
+		val row = kf.x
+		return (col * step + step / 2f) to (row * step + step / 2f)
 	}
 
 	private fun buildTimeRow() {
@@ -263,14 +348,10 @@ class LightshowFragment : Fragment(R.layout.fragment_lightshow) {
 	}
 
 	private fun reloadPresetNames() {
-		if (!::presetSpinner.isInitialized) return
+		if (presetStrip == null) return
 		presetPatterns.clear()
 		presetPatterns.addAll(viewModel.listPatternShortcuts(requireContext()))
-		presetSpinner.adapter = ArrayAdapter(
-			requireContext(),
-			android.R.layout.simple_spinner_dropdown_item,
-			presetPatterns.map { it.name },
-		)
+		fillPresetStrip()
 	}
 
 	private fun rememberUndo() {
@@ -531,7 +612,7 @@ class LightshowFragment : Fragment(R.layout.fragment_lightshow) {
 	}
 
 	private fun chainSelectedPreset() {
-		val index = presetSpinner.selectedItemPosition
+		val index = selectedPresetIndex
 		val pattern = presetPatterns.getOrNull(index) ?: return
 		val segmentIndex = viewModel.selectedLightshowSegment.value
 		if (segmentIndex == null) {
