@@ -12,6 +12,7 @@ import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.activityViewModels
+import com.bobbypfreely.lpbf.BuildConfig
 import com.bobbypfreely.lpbf.R
 import com.bobbypfreely.lpbf.audio.AudioDecoder
 import com.bobbypfreely.lpbf.marking.MarkingSession
@@ -112,6 +113,7 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 		playbackSeekBar = view.findViewById(R.id.playbackSeekBar)
 		debugLog = view.findViewById(R.id.debugLog)
 		debugScroll = view.findViewById(R.id.debugScroll)
+		if (!BuildConfig.DEBUG) debugScroll.visibility = View.GONE
 
 		markOverlay.waveformView = waveformView
 		waveformView.setListener(this)
@@ -176,9 +178,11 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 			if (prompt != null) showCapDialog(prompt.gapMs, prompt.maxMs)
 		}
 
-		viewModel.debugLog.observe(viewLifecycleOwner) { fullText ->
-			debugLog.text = fullText
-			debugScroll.post { debugScroll.fullScroll(View.FOCUS_DOWN) }
+		if (BuildConfig.DEBUG) {
+			viewModel.debugLog.observe(viewLifecycleOwner) { fullText ->
+				debugLog.text = fullText
+				debugScroll.post { debugScroll.fullScroll(View.FOCUS_DOWN) }
+			}
 		}
 
 		viewModel.jumpToMarkRequest.observe(viewLifecycleOwner) { segIndex ->
