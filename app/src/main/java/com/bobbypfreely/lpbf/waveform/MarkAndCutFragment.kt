@@ -1013,18 +1013,22 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 	private fun askToKeepInLibrary(extractDir: java.io.File, title: String) {
 		if (!isAdded) return
 		AlertDialog.Builder(requireContext())
-			.setTitle("Save this pack in the library?")
-			.setMessage("'$title' stays on the phone. Next time the app opens, its lights become presets. A light that is already saved is skipped.")
+			.setTitle("Save this pack as a zip?")
+			.setMessage("'$title' goes in Documents/lpbf, where the file manager can see it. Next time the app opens it unzips that file, reads the lights, and leaves the zip. A light that is already saved is skipped.")
 			.setPositiveButton("Save") { _, _ ->
 				val context = requireContext().applicationContext
-				statusText.text = "Saving '$title' into the library..."
+				statusText.text = "Zipping '$title' into Documents/lpbf..."
 				thread(name = "lpbf-library-store") {
 					try {
-						val dest = com.bobbypfreely.lpbf.lightshow.UnipackLibrary.store(context, extractDir, title)
-						val added = com.bobbypfreely.lpbf.lightshow.UnipackLibrary.importPack(context, dest)
+						val path = com.bobbypfreely.lpbf.lightshow.UnipackLibrary.store(context, extractDir, title)
+						val added = com.bobbypfreely.lpbf.lightshow.UnipackLibrary.importPack(context, extractDir, title)
 						activity?.runOnUiThread {
 							viewModel.notePresetsChanged()
-							statusText.text = "Library kept '$title'. $added new light(s)."
+							statusText.text = if (path != null) {
+								"Saved $path. $added new light(s)."
+							} else {
+								"Could not write the zip. $added light(s) kept in the app."
+							}
 						}
 					} catch (e: Exception) {
 						activity?.runOnUiThread {
