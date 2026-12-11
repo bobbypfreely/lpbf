@@ -5,33 +5,15 @@
 	android:orientation="vertical"
 	android:padding="6dp">
 
-	<!-- Single menu replaces the old fat Import/Pre-Cut/Unipack/Folder/Recover row -->
-	<LinearLayout
+	<TextView
+		android:id="@+id/statusText"
 		android:layout_width="match_parent"
 		android:layout_height="wrap_content"
-		android:orientation="horizontal"
-		android:gravity="center_vertical">
-		<Button
-			android:id="@+id/menuButton"
-			android:layout_width="wrap_content"
-			android:layout_height="36dp"
-			android:minWidth="0dp"
-			android:paddingStart="14dp"
-			android:paddingEnd="14dp"
-			android:text="Menu"
-			android:textSize="13sp" />
-		<TextView
-			android:id="@+id/statusText"
-			android:layout_width="0dp"
-			android:layout_height="wrap_content"
-			android:layout_weight="1"
-			android:layout_marginStart="8dp"
-			android:text="Menu → Import / Recover / Unipack"
-			android:textSize="12sp"
-			android:textColor="#CCCCDD"
-			android:maxLines="2"
-			android:ellipsize="end" />
-	</LinearLayout>
+		android:text="Opened from the library"
+		android:textSize="12sp"
+		android:textColor="#CCCCDD"
+		android:maxLines="2"
+		android:ellipsize="end" />
 
 	<TextView
 		android:id="@+id/connectionText"

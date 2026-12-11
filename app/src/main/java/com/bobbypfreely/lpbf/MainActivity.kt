@@ -82,6 +82,9 @@ class MainActivity : AppCompatActivity() {
 	}
 
 	override fun onCreate(savedInstanceState: Bundle?) {
+		if (intent.getStringExtra(LibraryActivity.EXTRA_KIND) == "pack") {
+			supportPostponeEnterTransition()
+		}
 		super.onCreate(savedInstanceState)
 		CrashLogger.install(applicationContext)
 		setContentView(R.layout.activity_main)
@@ -94,10 +97,6 @@ class MainActivity : AppCompatActivity() {
 				}.setNegativeButton("Dismiss") { _, _ -> CrashLogger.clear(this) }.show()
 		}
 		viewModel = ViewModelProvider(this)[ProjectViewModel::class.java]
-		thread(name = "lpbf-unipack-library") {
-			val added = com.bobbypfreely.lpbf.lightshow.UnipackLibrary.importAll(applicationContext)
-			if (added > 0) runOnUiThread { viewModel.notePresetsChanged() }
-		}
 		MidiConnection.controller = MidiControllerBridge(viewModel)
 		MidiConnection.connectionObserver = object : MidiConnection.ConnectionObserver {
 			override fun onConnected(snapshot: MidiConnection.ConnectedDeviceSnapshot) {
@@ -125,6 +124,8 @@ class MainActivity : AppCompatActivity() {
 		ledEditor = findViewById(R.id.ledEditor)
 		soundEditor = findViewById(R.id.soundEditor)
 		launchpadGrid.listener = viewModel
+		launchpadGrid.transitionName = "pack_pad"
+		launchpadGrid.post { supportStartPostponedEnterTransition() }
 		try {
 			harness = com.bobbypfreely.lpbf.harness.LpbfHarness.assemble(
 				context = this, grid = { launchpadGrid },
@@ -136,6 +137,10 @@ class MainActivity : AppCompatActivity() {
 		}
 		viewModel.isPlaceTabActive = true
 		viewModel.enterUiMode(ProjectViewModel.UiMode.PLAY)
+		onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
+			override fun handleOnBackPressed() = returnToLibrary()
+		})
+		consumeOpenIntent()
 
 		// New track/import: drop all pad ExoPlayers so the previous song does not stay in RAM.
 		viewModel.trackGeneration.observe(this) { gen ->
@@ -219,7 +224,7 @@ class MainActivity : AppCompatActivity() {
 				ProjectViewModel.TopAction.LIGHTS -> applyUiMode(viewModel.uiMode.value)
 				ProjectViewModel.TopAction.CUTS,
 				ProjectViewModel.TopAction.LIGHT_EDIT -> applyUiMode(viewModel.uiMode.value)
-				ProjectViewModel.TopAction.LOAD -> showLoadMenu()
+				ProjectViewModel.TopAction.LOAD -> returnToLibrary()
 				ProjectViewModel.TopAction.AP -> {
 					if (autoPlayRunning) stopAutoPlaySequence()
 					else {
@@ -447,6 +452,30 @@ class MainActivity : AppCompatActivity() {
 		refreshSideLists()
 	}
 
+	private fun returnToLibrary() {
+		if (isTaskRoot) startActivity(android.content.Intent(this, LibraryActivity::class.java))
+		finish()
+	}
+
+	private fun consumeOpenIntent() {
+		val kind = intent.getStringExtra(LibraryActivity.EXTRA_KIND) ?: return
+		intent.removeExtra(LibraryActivity.EXTRA_KIND)
+		ensureWaveformFragment()
+		val frag = supportFragmentManager.findFragmentByTag("mark_and_cut") as? MarkAndCutFragment ?: return
+		when (kind) {
+			"pack" -> intent.getStringExtra(LibraryActivity.EXTRA_PATH)?.let { frag.openPackFile(it) }
+			"zip" -> intent.getStringExtra(LibraryActivity.EXTRA_URI)?.let { frag.openZip(android.net.Uri.parse(it)) }
+			"folder" -> intent.getStringExtra(LibraryActivity.EXTRA_URI)?.let { frag.openFolder(android.net.Uri.parse(it)) }
+			"ableton" -> intent.getStringExtra(LibraryActivity.EXTRA_URI)?.let { frag.openAbleton(android.net.Uri.parse(it)) }
+			"audio" -> intent.getStringExtra(LibraryActivity.EXTRA_URI)?.let { frag.openAudio(android.net.Uri.parse(it)) }
+			"clips" -> {
+				val uris = intent.getStringArrayListExtra(LibraryActivity.EXTRA_URIS).orEmpty().map { android.net.Uri.parse(it) }
+				if (uris.isNotEmpty()) frag.openClips(uris)
+			}
+			"recover" -> intent.getStringExtra(LibraryActivity.EXTRA_PATH)?.let { frag.openSavedProject(it) }
+		}
+	}
+
 	private fun playPadPreview(startMs: Int, endMs: Int, pattern: Pattern?) {
 		if (!::harness.isInitialized) return
 		try { harness.setSource(viewModel.cachedFilePath); harness.fire(startMs, endMs, pattern) }
@@ -539,12 +568,6 @@ class MainActivity : AppCompatActivity() {
 			}
 		}
 		applyGuideHighlight()
-	}
-
-	private fun showLoadMenu() {
-		ensureWaveformFragment()
-		val frag = supportFragmentManager.findFragmentByTag("mark_and_cut") as? MarkAndCutFragment
-		frag?.openLoadMenu(launchpadGrid)
 	}
 
 	private fun exportUnipack() {

@@ -23,6 +23,12 @@ object UnipackLibrary {
 	private const val IMPORT = "Documents/lpbf/import"
 	private const val NOTE = "drop packs here.txt"
 
+	fun packZips(): List<File> =
+		docsRoot().listFiles()
+			?.filter { it.isFile && it.name.endsWith(".zip", ignoreCase = true) }
+			?.sortedBy { it.name.lowercase() }
+			.orEmpty()
+
 	/** Zips a pack into Documents/lpbf. Returns the path shown to the user. */
 	fun store(context: Context, extractDir: File, title: String): String? {
 		val base = sanitize(title).ifBlank { "pack" }

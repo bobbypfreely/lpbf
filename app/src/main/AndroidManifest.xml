@@ -30,13 +30,19 @@
                      the Activity — that released ExoPlayers and reloaded a cacheDir path
                      Android had already wiped (ERROR_CODE_IO_FILE_NOT_FOUND). -->
                 <activity
-                        android:name=".MainActivity"
+                        android:name=".LibraryActivity"
                         android:exported="true"
-                        android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation">
+                        android:theme="@style/Theme.LPBF">
                         <intent-filter>
                                 <action android:name="android.intent.action.MAIN" />
                                 <category android:name="android.intent.category.LAUNCHER" />
                         </intent-filter>
+                </activity>
+
+                <activity
+                        android:name=".MainActivity"
+                        android:exported="false"
+                        android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation">
                 </activity>
 
                 <activity

@@ -622,7 +622,6 @@ class LightshowFragment : Fragment(R.layout.fragment_lightshow) {
 		val session = viewModel.markingSession.value ?: return
 		val duration = (stepMs * 8 / presetSpeed).coerceAtLeast(40)
 		val start = events.maxOfOrNull { it.startMs + it.durationMs } ?: 0
-		val velocity = viewModel.currentColorVelocity().coerceIn(1, 127)
 		rememberUndo()
 		val ons = pattern.keyframes.filter { it.on }
 		for (on in ons) {
@@ -630,7 +629,7 @@ class LightshowFragment : Fragment(R.layout.fragment_lightshow) {
 				?: (on.t + 0.1f).coerceAtMost(1f)
 			val at = start + (on.t * duration).toInt()
 			val hold = ((offT - on.t) * duration).toInt().coerceAtLeast(20)
-			events.add(EditEvent(on.x, on.y, velocity, at, hold))
+			events.add(EditEvent(on.x, on.y, on.velocity.coerceIn(1, 127), at, hold))
 		}
 		events.sortBy { it.startMs }
 		selectedStartMs = start
@@ -638,7 +637,7 @@ class LightshowFragment : Fragment(R.layout.fragment_lightshow) {
 		val name = if (previous.isBlank() || previous.startsWith("cut")) pattern.name
 		else "$previous+${pattern.name}"
 		savePattern(staySelected = true, nameOverride = name)
-		statusText.text = "Added ${pattern.name} at ${presetSpeed}x in color $velocity"
+		statusText.text = "Added ${pattern.name} at ${presetSpeed}x"
 		refresh()
 	}
 

@@ -11,8 +11,8 @@ android {
 		applicationId = "com.bobbypfreely.lpbf"
 		minSdk = 26
 		targetSdk = 34
-		versionCode = 66
-		versionName = "0.2.1-beta"
+		versionCode = 67
+		versionName = "0.9"
 	}
 
 	// Same keystore for debug + release so CI and phones get a stable, installable APK.

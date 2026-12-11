@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+	android:layout_width="match_parent"
+	android:layout_height="match_parent"
+	android:background="#07080c"
+	android:orientation="vertical"
+	android:paddingStart="16dp"
+	android:paddingEnd="16dp"
+	android:paddingTop="18dp"
+	android:paddingBottom="12dp">
+
+	<TextView
+		android:layout_width="match_parent"
+		android:layout_height="wrap_content"
+		android:letterSpacing="0.08"
+		android:text="LIBRARY"
+		android:textColor="#E8EAF0"
+		android:textSize="22sp"
+		android:textStyle="bold" />
+
+	<TextView
+		android:id="@+id/libraryCount"
+		android:layout_width="match_parent"
+		android:layout_height="wrap_content"
+		android:layout_marginTop="2dp"
+		android:text="Reading packs"
+		android:textColor="#9AA3B2"
+		android:textSize="13sp" />
+
+	<HorizontalScrollView
+		android:layout_width="match_parent"
+		android:layout_height="wrap_content"
+		android:layout_marginTop="14dp"
+		android:scrollbars="none">
+
+		<LinearLayout
+			android:id="@+id/libraryActions"
+			android:layout_width="wrap_content"
+			android:layout_height="wrap_content"
+			android:orientation="horizontal" />
+	</HorizontalScrollView>
+
+	<FrameLayout
+		android:layout_width="match_parent"
+		android:layout_height="0dp"
+		android:layout_marginTop="12dp"
+		android:layout_weight="1">
+
+		<TextView
+			android:id="@+id/libraryEmpty"
+			android:layout_width="match_parent"
+			android:layout_height="wrap_content"
+			android:text="No packs yet. Import a zip, or drop them in Documents/lpbf/import and open the app again."
+			android:textColor="#9AA3B2"
+			android:textSize="14sp"
+			android:visibility="gone" />
+
+		<ScrollView
+			android:layout_width="match_parent"
+			android:layout_height="match_parent"
+			android:fillViewport="true">
+
+			<LinearLayout
+				android:id="@+id/libraryList"
+				android:layout_width="match_parent"
+				android:layout_height="wrap_content"
+				android:orientation="vertical" />
+		</ScrollView>
+	</FrameLayout>
+</LinearLayout>

@@ -5,7 +5,6 @@ import android.net.Uri
 import android.os.Bundle
 import android.view.View
 import android.widget.Button
-import android.widget.PopupMenu
 import android.widget.FrameLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -118,9 +117,6 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 		markOverlay.waveformView = waveformView
 		waveformView.setListener(this)
 
-		view.findViewById<Button>(R.id.menuButton).setOnClickListener { anchor ->
-			showMainMenu(anchor)
-		}
 		view.findViewById<Button>(R.id.zoomInButton).setOnClickListener {
 			waveformView.zoomIn(); waveformView.invalidate(); refreshMarkers()
 		}
@@ -375,6 +371,34 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 		refreshMarkers()
 	}
 
+	fun openZip(uri: Uri) = importUnipack(uri)
+
+	fun openFolder(uri: Uri) = importUnipackFolder(uri)
+
+	fun openAudio(uri: Uri) = decodeAndLoad(uri)
+
+	fun openClips(uris: List<Uri>) = importPreCutTracks(uris)
+
+	fun openSavedProject(id: String) = loadProject(id)
+
+	fun openAbleton(uri: Uri) = importAbletonProject(uri)
+
+	fun openPackFile(path: String) {
+		viewModel.releaseTrackMemory()
+		val context = requireContext().applicationContext
+		statusText.text = "Importing Unipack\u2026"
+		thread(name = "lpbf-import-unipack") {
+			try {
+				val extractDir = java.io.File(importDir(context), "lpbf_unipack_extract_${System.currentTimeMillis()}")
+				com.bobbypfreely.lpbf.unipack.UnipackReader.extractZip(java.io.File(path), extractDir)
+				importFromExtractedDir(context, extractDir)
+			} catch (e: Exception) {
+				android.util.Log.e("MarkAndCutFragment", "Unipack import failed", e)
+				activity?.runOnUiThread { statusText.text = "Unipack import FAILED: ${e.javaClass.simpleName}: ${e.message}" }
+			}
+		}
+	}
+
 	override fun waveformTouchEnd() {}
 	override fun waveformFling(x: Float) {}
 	override fun waveformDraw() {}
@@ -385,61 +409,6 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 		waveformView.zoomOut(); waveformView.invalidate(); refreshMarkers()
 	}
 
-
-	fun openLoadMenu(anchor: View) {
-		showMainMenu(anchor)
-	}
-
-	private fun showMainMenu(anchor: View) {
-		val popup = PopupMenu(requireContext(), anchor)
-		popup.menu.add(0, 1, 0, "New project — slice track")
-		popup.menu.add(0, 2, 1, "Load existing / Recover")
-		popup.menu.add(0, 3, 2, "Import pack (zip)")
-		popup.menu.add(0, 4, 3, "Import folder")
-		popup.menu.add(0, 5, 4, "Import pre-cut clips")
-		popup.menu.add(0, 6, 5, "Import Ableton project")
-		popup.menu.add(0, 7, 6, "Exit")
-		popup.setOnMenuItemClickListener { item ->
-			when (item.itemId) {
-				1 -> pickAudio.launch(arrayOf("audio/*"))
-				2 -> showLoadProjectDialog()
-				3 -> pickUnipack.launch(arrayOf("application/zip", "application/x-zip-compressed", "*/*"))
-				4 -> pickUnipackFolder.launch(null)
-				5 -> pickPreCutTracks.launch(arrayOf("audio/*"))
-				6 -> pickAbletonProject.launch(null)
-				7 -> activity?.finish()
-			}
-			true
-		}
-		popup.show()
-	}
-
-	private fun showLoadProjectDialog() {
-		val context = requireContext().applicationContext
-		val projects = viewModel.listSavedProjects(context)
-		if (projects.isEmpty()) {
-			statusText.text = "No autosave yet — mark some cuts first (autosaves when you change tabs)."
-			return
-		}
-		val labels = projects.map { p ->
-			val whenStr = if (p.savedAt > 0L) {
-				val ago = (System.currentTimeMillis() - p.savedAt) / 1000
-				when {
-					ago < 60 -> "${ago}s ago"
-					ago < 3600 -> "${ago / 60}m ago"
-					else -> "${ago / 3600}h ago"
-				}
-			} else ""
-			if (whenStr.isEmpty()) p.name else "${p.name} ($whenStr)"
-		}.toTypedArray()
-		AlertDialog.Builder(requireContext())
-			.setTitle("Recover autosave")
-			.setItems(labels) { _, which ->
-				loadProject(projects[which].id)
-			}
-			.setNegativeButton("Cancel", null)
-			.show()
-	}
 
 	private fun loadProject(id: String) {
 		viewModel.releaseTrackMemory()
