@@ -1014,7 +1014,7 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 		if (!isAdded) return
 		AlertDialog.Builder(requireContext())
 			.setTitle("Save this pack as a zip?")
-			.setMessage("'$title' goes in Documents/lpbf, where the file manager can see it. Next time the app opens it unzips that file, reads the lights, and leaves the zip. A light that is already saved is skipped.")
+			.setMessage("'$title' goes in Documents/lpbf. For a pile of packs, drop the zips or folders into Documents/lpbf/import and open the app. Lights that can be read are saved. The rest move to not-imported with a why.txt.")
 			.setPositiveButton("Save") { _, _ ->
 				val context = requireContext().applicationContext
 				statusText.text = "Zipping '$title' into Documents/lpbf..."
