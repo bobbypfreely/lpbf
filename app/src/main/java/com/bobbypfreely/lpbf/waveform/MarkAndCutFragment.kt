@@ -44,12 +44,33 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 	private data class DragState(val markIndex: Int, val originalMs: Int, val startRawX: Float)
 	private var dragState: DragState? = null
 
-		private var highlightedMarkMs: Int? = null
-		private val highlightClearHandler = android.os.Handler(android.os.Looper.getMainLooper())
+	private var highlightedMarkMs: Int? = null
+	private val highlightClearHandler = android.os.Handler(android.os.Looper.getMainLooper())
 
 	private var isUserSeeking = false
 	private val positionPollHandler = android.os.Handler(android.os.Looper.getMainLooper())
-	
+
+	private var pendingOpenAction: (() -> Unit)? = null
+
+	private fun setStatus(message: String) {
+		val act = activity ?: return
+		if (act.isFinishing || act.isDestroyed) return
+		act.runOnUiThread {
+			if (isAdded && view != null && ::statusText.isInitialized) {
+				statusText.text = message
+			}
+		}
+	}
+
+	private fun runOrDeferOpen(action: () -> Unit) {
+		if (view == null || !::statusText.isInitialized) {
+			pendingOpenAction = action
+			return
+		}
+		pendingOpenAction = null
+		action()
+	}
+
 	private fun formatWaveformTime(ms: Int): String {
 		val totalSec = (ms.coerceAtLeast(0)) / 1000
 		val m = totalSec / 60
@@ -187,6 +208,10 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 				viewModel.clearJumpToMarkRequest()
 			}
 		}
+
+		val deferred = pendingOpenAction
+		pendingOpenAction = null
+		deferred?.invoke()
 	}
 
 	private fun setupPlayer() {
@@ -194,7 +219,9 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 		val f = java.io.File(path)
 		if (!f.exists() || f.length() <= 0L) {
 			viewModel.logDebug("setupPlayer: track file missing: $path")
-			statusText.text = "Track file missing — re-import the audio."
+			if (::statusText.isInitialized) {
+				statusText.text = "Track file missing — re-import the audio."
+			}
 			return
 		}
 		exoController?.release()
@@ -203,6 +230,7 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 		controller.load(path)
 		controller.onPlaybackStateChanged = { playing ->
 			activity?.runOnUiThread {
+				if (!isAdded || view == null) return@runOnUiThread
 				playPauseButton.text = if (playing) "Pause" else "Play"
 				if (playing) {
 					positionPollHandler.removeCallbacks(positionPollTick)
@@ -371,19 +399,19 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 		refreshMarkers()
 	}
 
-	fun openZip(uri: Uri) = importUnipack(uri)
+	fun openZip(uri: Uri) = runOrDeferOpen { importUnipack(uri) }
 
-	fun openFolder(uri: Uri) = importUnipackFolder(uri)
+	fun openFolder(uri: Uri) = runOrDeferOpen { importUnipackFolder(uri) }
 
-	fun openAudio(uri: Uri) = decodeAndLoad(uri)
+	fun openAudio(uri: Uri) = runOrDeferOpen { decodeAndLoad(uri) }
 
-	fun openClips(uris: List<Uri>) = importPreCutTracks(uris)
+	fun openClips(uris: List<Uri>) = runOrDeferOpen { importPreCutTracks(uris) }
 
-	fun openSavedProject(id: String) = loadProject(id)
+	fun openSavedProject(id: String) = runOrDeferOpen { loadProject(id) }
 
-	fun openAbleton(uri: Uri) = importAbletonProject(uri)
+	fun openAbleton(uri: Uri) = runOrDeferOpen { importAbletonProject(uri) }
 
-	fun openPackFile(path: String) {
+	fun openPackFile(path: String) = runOrDeferOpen {
 		viewModel.releaseTrackMemory()
 		val context = requireContext().applicationContext
 		statusText.text = "Importing Unipack\u2026"
@@ -394,7 +422,7 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 				importFromExtractedDir(context, extractDir)
 			} catch (e: Exception) {
 				android.util.Log.e("MarkAndCutFragment", "Unipack import failed", e)
-				activity?.runOnUiThread { statusText.text = "Unipack import FAILED: ${e.javaClass.simpleName}: ${e.message}" }
+				setStatus("Unipack import FAILED: ${e.javaClass.simpleName}: ${e.message}")
 			}
 		}
 	}
@@ -409,7 +437,6 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 		waveformView.zoomOut(); waveformView.invalidate(); refreshMarkers()
 	}
 
-
 	private fun loadProject(id: String) {
 		viewModel.releaseTrackMemory()
 		val context = requireContext().applicationContext
@@ -418,20 +445,19 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 			try {
 				val loaded = viewModel.readProjectForLoad(context, id)
 				if (loaded == null) {
-					activity?.runOnUiThread { statusText.text = "Load FAILED: project data missing or corrupt." }
+					setStatus("Load FAILED: project data missing or corrupt.")
 					return@thread
 				}
 				val audio = AudioDecoder.decode(loaded.trackFilePath)
 				activity?.runOnUiThread {
+					if (!isAdded || view == null) return@runOnUiThread
 					viewModel.applyLoadedProject(audio, loaded)
 					pruneOldImports(loaded.trackFilePath)
 					statusText.text = "Loaded project (${loaded.session.segmentCount} cut(s))."
 				}
 			} catch (e: Exception) {
 				android.util.Log.e("MarkAndCutFragment", "Load project failed", e)
-				activity?.runOnUiThread {
-					statusText.text = "Load FAILED: ${e.javaClass.simpleName}: ${e.message}"
-				}
+				setStatus("Load FAILED: ${e.javaClass.simpleName}: ${e.message}")
 			}
 		}
 	}
@@ -439,23 +465,20 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 	private fun decodeAndLoad(uri: Uri) {
 		viewModel.releaseTrackMemory()
 		val context = requireContext().applicationContext
-		activity?.runOnUiThread { statusText.text = "Copying file\u2026" }
+		setStatus("Copying file\u2026")
 		thread(name = "lpbf-decode") {
 			try {
 				val tempFile = copyUriToCacheFile(context, uri)
-				activity?.runOnUiThread {
-					statusText.text = "Copied ${tempFile.length()} bytes, decoding\u2026"
-				}
+				setStatus("Copied ${tempFile.length()} bytes, decoding\u2026")
 				val audio = AudioDecoder.decode(tempFile.absolutePath)
 				activity?.runOnUiThread {
+					if (!isAdded || view == null) return@runOnUiThread
 					viewModel.setDecodedAudio(audio, tempFile.absolutePath)
 					pruneOldImports(tempFile.absolutePath)
 				}
 			} catch (e: Exception) {
 				android.util.Log.e("MarkAndCutFragment", "Decode failed", e)
-				activity?.runOnUiThread {
-					statusText.text = "Decode FAILED: ${e.javaClass.simpleName}: ${e.message}"
-				}
+				setStatus("Decode FAILED: ${e.javaClass.simpleName}: ${e.message}")
 			}
 		}
 	}
@@ -519,6 +542,7 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 				}
 				val result = com.bobbypfreely.lpbf.audio.MultiClipImporter.buildConcatenatedImport(sources, importDir(context))
 				activity?.runOnUiThread {
+					if (!isAdded || view == null) return@runOnUiThread
 					viewModel.applyMultiClipImport(result)
 					pruneOldImports(result.cachedFilePath)
 					statusText.text = if (result.skipped.isEmpty()) {
@@ -529,7 +553,7 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 				}
 			} catch (e: Exception) {
 				android.util.Log.e("MarkAndCutFragment", "Pre-cut import failed", e)
-				activity?.runOnUiThread { statusText.text = "Import FAILED: ${e.javaClass.simpleName}: ${e.message}" }
+				setStatus("Import FAILED: ${e.javaClass.simpleName}: ${e.message}")
 			}
 		}
 	}
@@ -549,20 +573,16 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 				val projectDir = copyDocumentTreeToCache(context, treeUri)
 				val alsFile = AlsReader.findProjectAls(projectDir)
 				if (alsFile == null) {
-					activity?.runOnUiThread {
-						statusText.text = "No .als file in that folder. Pick the Ableton project folder (the one with the .als)."
-					}
+					setStatus("No .als file in that folder. Pick the Ableton project folder (the one with the .als).")
 					return@thread
 				}
-				activity?.runOnUiThread { statusText.text = "Reading ${alsFile.name}..." }
+				setStatus("Reading ${alsFile.name}...")
 
 				val result = AlsReader.read(alsFile, projectDir)
 				val audio = result.audioFile
 				if (audio == null || !audio.isFile) {
-					activity?.runOnUiThread {
-						val hint = result.warnings.joinToString("; ").ifEmpty { "no audio path resolved" }
-						statusText.text = "Ableton: no audio file on disk. $hint"
-					}
+					val hint = result.warnings.joinToString("; ").ifEmpty { "no audio path resolved" }
+					setStatus("Ableton: no audio file on disk. $hint")
 					return@thread
 				}
 
@@ -570,10 +590,11 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 				val stableAudio = java.io.File(importDir(context), "als_${System.currentTimeMillis()}_${audio.name}")
 				audio.copyTo(stableAudio, overwrite = true)
 
-				activity?.runOnUiThread { statusText.text = "Decoding ${audio.name} @ ${result.bpm} BPM..." }
+				setStatus("Decoding ${audio.name} @ ${result.bpm} BPM...")
 				val decoded = com.bobbypfreely.lpbf.audio.AudioDecoder.decode(stableAudio.absolutePath)
 
 				activity?.runOnUiThread {
+					if (!isAdded || view == null) return@runOnUiThread
 					viewModel.setDecodedAudio(decoded, stableAudio.absolutePath)
 					pruneOldImports(stableAudio.absolutePath)
 
@@ -617,9 +638,7 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 				}
 			} catch (e: Exception) {
 				android.util.Log.e("MarkAndCutFragment", "Ableton import failed", e)
-				activity?.runOnUiThread {
-					statusText.text = "Ableton import FAILED: ${e.javaClass.simpleName}: ${e.message}"
-				}
+				setStatus("Ableton import FAILED: ${e.javaClass.simpleName}: ${e.message}")
 			}
 		}
 	}
@@ -636,7 +655,7 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 				importFromExtractedDir(context, extractDir)
 			} catch (e: Exception) {
 				android.util.Log.e("MarkAndCutFragment", "Unipack import failed", e)
-				activity?.runOnUiThread { statusText.text = "Unipack import FAILED: ${e.javaClass.simpleName}: ${e.message}" }
+				setStatus("Unipack import FAILED: ${e.javaClass.simpleName}: ${e.message}")
 			}
 		}
 	}
@@ -651,7 +670,7 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 				checkAudioThenKeyLedThenFinish(extractDir)
 			} catch (e: Exception) {
 				android.util.Log.e("MarkAndCutFragment", "Unipack folder import failed", e)
-				activity?.runOnUiThread { statusText.text = "Unipack folder import FAILED: ${e.javaClass.simpleName}: ${e.message}" }
+				setStatus("Unipack folder import FAILED: ${e.javaClass.simpleName}: ${e.message}")
 			}
 		}
 	}
@@ -679,7 +698,9 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 		val hasKeySound = extractDir.listFiles()?.any { it.isFile && it.name.equals("keySound", ignoreCase = true) } == true
 		val hasSounds = extractDir.listFiles()?.any { it.isDirectory && it.name.equals("sounds", ignoreCase = true) } == true
 		if (!hasKeySound || !hasSounds) {
-			activity?.runOnUiThread { promptForMissingAudio(extractDir) }
+			activity?.runOnUiThread {
+				if (isAdded && view != null) promptForMissingAudio(extractDir)
+			}
 		} else {
 			checkKeyLedThenFinish(extractDir)
 		}
@@ -688,7 +709,9 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 	private fun checkKeyLedThenFinish(extractDir: java.io.File) {
 		val hasKeyLed = extractDir.listFiles()?.any { it.isDirectory && it.name.equals("keyLed", ignoreCase = true) } == true
 		if (!hasKeyLed) {
-			activity?.runOnUiThread { promptForMissingKeyLed(extractDir) }
+			activity?.runOnUiThread {
+				if (isAdded && view != null) promptForMissingKeyLed(extractDir)
+			}
 		} else {
 			finishUnipackImport(extractDir)
 		}
@@ -703,7 +726,7 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 				pendingMergeKind = MergeKind.AUDIO
 				pickMergeFolder.launch(null)
 			}
-			.setNegativeButton("Cancel") { _, _ -> statusText.text = "Import cancelled -- nothing playable without audio." }
+			.setNegativeButton("Cancel") { _, _ -> setStatus("Import cancelled -- nothing playable without audio.") }
 			.setCancelable(false)
 			.show()
 	}
@@ -724,7 +747,7 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 
 	private fun mergeAudioFolderAndContinue(pickedUri: Uri, extractDir: java.io.File) {
 		val context = requireContext().applicationContext
-		statusText.text = "Adding keySound/sounds\u2026"
+		setStatus("Adding keySound/sounds\u2026")
 		thread(name = "lpbf-merge-audio") {
 			try {
 				val root = androidx.documentfile.provider.DocumentFile.fromTreeUri(context, pickedUri)
@@ -732,7 +755,7 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 				val keySoundDoc = findChild(root, "keySound", wantDir = false)
 				val soundsDoc = findChild(root, "sounds", wantDir = true)
 				if (keySoundDoc == null || soundsDoc == null) {
-					activity?.runOnUiThread { statusText.text = "That folder doesn't have both a keySound file and a sounds folder." }
+					setStatus("That folder doesn't have both a keySound file and a sounds folder.")
 					return@thread
 				}
 				context.contentResolver.openInputStream(keySoundDoc.uri)?.use { input ->
@@ -743,14 +766,14 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 				checkKeyLedThenFinish(extractDir)
 			} catch (e: Exception) {
 				android.util.Log.e("MarkAndCutFragment", "Audio merge failed", e)
-				activity?.runOnUiThread { statusText.text = "Couldn't add keySound/sounds: ${e.message}" }
+				setStatus("Couldn't add keySound/sounds: ${e.message}")
 			}
 		}
 	}
 
 	private fun mergeKeyLedFolderAndContinue(pickedUri: Uri, extractDir: java.io.File) {
 		val context = requireContext().applicationContext
-		statusText.text = "Adding keyLED files\u2026"
+		setStatus("Adding keyLED files\u2026")
 		thread(name = "lpbf-merge-keyled") {
 			try {
 				val root = androidx.documentfile.provider.DocumentFile.fromTreeUri(context, pickedUri)
@@ -761,7 +784,7 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 				finishUnipackImport(extractDir)
 			} catch (e: Exception) {
 				android.util.Log.e("MarkAndCutFragment", "keyLed merge failed", e)
-				activity?.runOnUiThread { statusText.text = "Couldn't add keyLED files: ${e.message}. Importing audio only." }
+				setStatus("Couldn't add keyLED files: ${e.message}. Importing audio only.")
 				finishUnipackImport(extractDir)
 			}
 		}
@@ -778,11 +801,10 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 				importFromExtractedDir(context, extractDir)
 			} catch (e: Exception) {
 				android.util.Log.e("MarkAndCutFragment", "Unipack import failed", e)
-				activity?.runOnUiThread { statusText.text = "Unipack import FAILED: ${e.javaClass.simpleName}: ${e.message}" }
+				setStatus("Unipack import FAILED: ${e.javaClass.simpleName}: ${e.message}")
 			}
 		}
 	}
-
 
 	/** Match keySound path to a real file under sounds/ (missing/wrong extension common in old packs). */
 	private fun resolveSoundFile(soundsDir: java.io.File, relativePath: String): java.io.File? {
@@ -869,6 +891,10 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 			val latch = java.util.concurrent.CountDownLatch(1)
 			var applyFixes = false
 			activity?.runOnUiThread {
+				if (!isAdded || view == null) {
+					latch.countDown()
+					return@runOnUiThread
+				}
 				android.app.AlertDialog.Builder(requireContext())
 					.setTitle("Fix sound file names?")
 					.setMessage(
@@ -883,9 +909,7 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 			try { latch.await(120, java.util.concurrent.TimeUnit.SECONDS) } catch (_: Exception) {}
 			if (applyFixes) {
 				val n = applySoundNameFixes(read.soundsDir, fixes)
-				activity?.runOnUiThread {
-					statusText.text = "Renamed $n sound file(s) to match keySound."
-				}
+				setStatus("Renamed $n sound file(s) to match keySound.")
 			}
 		}
 
@@ -925,7 +949,7 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 			)
 		}
 		if (sources.isEmpty()) {
-			activity?.runOnUiThread { statusText.text = "Unipack has no sounds mapped -- nothing to import." }
+			setStatus("Unipack has no sounds mapped -- nothing to import.")
 			return
 		}
 
@@ -943,6 +967,7 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 		} catch (_: Exception) { null }
 		val result = com.bobbypfreely.lpbf.audio.MultiClipImporter.buildConcatenatedImport(sources, importDir(context))
 		activity?.runOnUiThread {
+			if (!isAdded || view == null) return@runOnUiThread
 			viewModel.applyMultiClipImport(result)
 			pruneOldImports(result.cachedFilePath)
 			viewModel.setPadSoundPaths(pathMap)
@@ -980,7 +1005,7 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 	}
 
 	private fun askToKeepInLibrary(extractDir: java.io.File, title: String) {
-		if (!isAdded) return
+		if (!isAdded || view == null) return
 		AlertDialog.Builder(requireContext())
 			.setTitle("Save this pack as a zip?")
 			.setMessage("'$title' goes in Documents/lpbf. For a pile of packs, drop the zips or folders into Documents/lpbf/import and open the app. Lights that can be read are saved. The rest move to not-imported with a why.txt.")
@@ -992,6 +1017,7 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 						val path = com.bobbypfreely.lpbf.lightshow.UnipackLibrary.store(context, extractDir, title)
 						val added = com.bobbypfreely.lpbf.lightshow.UnipackLibrary.importPack(context, extractDir, title)
 						activity?.runOnUiThread {
+							if (!isAdded || view == null) return@runOnUiThread
 							viewModel.notePresetsChanged()
 							statusText.text = if (path != null) {
 								"Saved $path. $added new light(s)."
@@ -1000,9 +1026,7 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 							}
 						}
 					} catch (e: Exception) {
-						activity?.runOnUiThread {
-							statusText.text = "Library save failed: ${e.message}"
-						}
+						setStatus("Library save failed: ${e.message}")
 					}
 				}
 			}
