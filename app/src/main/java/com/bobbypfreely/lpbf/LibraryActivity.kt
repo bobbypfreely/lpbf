@@ -29,6 +29,7 @@ class LibraryActivity : AppCompatActivity() {
 	private lateinit var list: LinearLayout
 	private lateinit var empty: TextView
 	private lateinit var count: TextView
+	private var currentTab = "packs"
 
 	private val pickAudio = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
 		if (uri != null) openPad("audio", uri = uri)
@@ -52,33 +53,58 @@ class LibraryActivity : AppCompatActivity() {
 		list = findViewById(R.id.libraryList)
 		empty = findViewById(R.id.libraryEmpty)
 		count = findViewById(R.id.libraryCount)
-		val actions = findViewById<LinearLayout>(R.id.libraryActions)
-		actions.addView(action("New") { pickAudio.launch(arrayOf("audio/*")) })
-		actions.addView(action("Zip") { pickZip.launch(arrayOf("application/zip", "*/*")) })
-		actions.addView(action("Folder") { pickFolder.launch(null) })
-		actions.addView(action("Clips") { pickClips.launch(arrayOf("audio/*")) })
-		actions.addView(action("Ableton") { pickAbleton.launch(null) })
-		actions.addView(action("Recover") { recover() })
+		setupTabs()
 		thread(name = "lpbf-unipack-library") {
 			UnipackLibrary.importAll(applicationContext)
-			runOnUiThread { showPacks() }
+			runOnUiThread { showCurrent() }
 		}
-		showPacks()
+		showCurrent()
 	}
 
 	override fun onResume() {
 		super.onResume()
-		if (::list.isInitialized) showPacks()
+		if (::list.isInitialized) showCurrent()
 	}
 
-	private fun showPacks() {
-		val packs = UnipackLibrary.packZips()
-		count.text = if (packs.isEmpty()) "No packs yet" else "${packs.size} pack${if (packs.size == 1) "" else "s"}"
-		empty.visibility = if (packs.isEmpty()) android.view.View.VISIBLE else android.view.View.GONE
+	private fun setupTabs() {
+		val actions = findViewById<LinearLayout>(R.id.libraryActions)
+		actions.removeAllViews()
+		actions.addView(tab("Packs", "packs"))
+		actions.addView(tab("Zips", "zips"))
+		actions.addView(tab("Unzipped", "unzipped"))
+		actions.addView(tab("Precut", "precuts"))
+		actions.addView(action("New") { pickAudio.launch(arrayOf("audio/*")) })
+		actions.addView(action("Clips") { pickClips.launch(arrayOf("audio/*")) })
+		actions.addView(action("Ableton") { pickAbleton.launch(null) })
+		actions.addView(action("Recover") { recover() })
+	}
+
+	private fun tab(label: String, key: String): TextView = action(label) {
+		currentTab = key
+		showCurrent()
+	}
+
+	private fun showCurrent() {
+		val dir = when (currentTab) {
+			"zips" -> File(UnipackLibrary.docsRoot(), "import/zips")
+			"unzipped" -> File(UnipackLibrary.docsRoot(), "import/unzipped")
+			"precuts" -> File(UnipackLibrary.docsRoot(), "import/precuts")
+			else -> UnipackLibrary.packsDir()
+		}
+		dir.mkdirs()
+		val items = UnipackLibrary.listIn(dir)
+		count.text = if (items.isEmpty()) "Nothing in $currentTab" else "${items.size} in $currentTab"
+		empty.visibility = if (items.isEmpty()) android.view.View.VISIBLE else android.view.View.GONE
+		empty.text = when (currentTab) {
+			"zips" -> "Drop finished .zip packs here."
+			"unzipped" -> "Drop full project folders here."
+			"precuts" -> "Drop incomplete packs or cut tracks here."
+			else -> "No packs yet. Drop into the import tabs or create new."
+		}
 		list.removeAllViews()
 		val density = resources.displayMetrics.density
 		val icon = (44 * density).toInt()
-		for (pack in packs) {
+		for (item in items) {
 			val row = LinearLayout(this).apply {
 				orientation = LinearLayout.HORIZONTAL
 				gravity = Gravity.CENTER_VERTICAL
@@ -91,7 +117,7 @@ class LibraryActivity : AppCompatActivity() {
 				setBackgroundColor(0xFF101018.toInt())
 			}
 			val name = TextView(this).apply {
-				text = pack.name.removeSuffix(".zip").removeSuffix(".ZIP")
+				text = item.name.removeSuffix(".zip").removeSuffix(".ZIP")
 				textSize = 16f
 				setTextColor(0xFFE8EAF0.toInt())
 				layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
@@ -102,13 +128,15 @@ class LibraryActivity : AppCompatActivity() {
 			row.addView(name)
 			row.setOnClickListener {
 				thumb.transitionName = "pack_pad"
-				openPack(pack, thumb)
+				openPack(item, thumb)
 			}
 			list.addView(row)
-			val packFile = pack
-			thread(name = "lpbf-thumb") {
-				val bmp = thumbFor(packFile, (72 * density).toInt().coerceAtMost(128))
-				runOnUiThread { if (thumb.isAttachedToWindow) thumb.setImageBitmap(bmp) }
+			if (item.isFile && item.name.endsWith(".zip", ignoreCase = true)) {
+				val packFile = item
+				thread(name = "lpbf-thumb") {
+					val bmp = thumbFor(packFile, (72 * density).toInt().coerceAtMost(128))
+					runOnUiThread { if (thumb.isAttachedToWindow) thumb.setImageBitmap(bmp) }
+				}
 			}
 		}
 	}
