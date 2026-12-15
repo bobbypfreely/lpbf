@@ -85,14 +85,13 @@ class LibraryActivity : AppCompatActivity() {
 	}
 
 	private fun showCurrent() {
-		val dir = when (currentTab) {
-			"zips" -> File(UnipackLibrary.docsRoot(), "import/zips")
-			"unzipped" -> File(UnipackLibrary.docsRoot(), "import/unzipped")
-			"precuts" -> File(UnipackLibrary.docsRoot(), "import/precuts")
-			else -> UnipackLibrary.packsDir()
+		val relative = when (currentTab) {
+			"zips" -> "Documents/lpbf/import/zips"
+			"unzipped" -> "Documents/lpbf/import/unzipped"
+			"precuts" -> "Documents/lpbf/import/precuts"
+			else -> "Documents/lpbf/packs"
 		}
-		dir.mkdirs()
-		val items = UnipackLibrary.listIn(dir)
+		val items = UnipackLibrary.listVisible(this, relative)
 		count.text = if (items.isEmpty()) "Nothing in $currentTab" else "${items.size} in $currentTab"
 		empty.visibility = if (items.isEmpty()) android.view.View.VISIBLE else android.view.View.GONE
 		empty.text = when (currentTab) {
