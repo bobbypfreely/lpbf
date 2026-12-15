@@ -16,10 +16,10 @@ import java.util.zip.ZipOutputStream
  * Library lives in Documents/lpbf/packs (full Unipack zips).
  * Drop boxes under Documents/lpbf/import/{zips,unzipped,precuts}.
  * Lights extraction is optional — packs are always stored even if keyLED is missing.
+ * Listing uses MediaStore on Android 10+ so user-dropped files are visible.
  */
 object UnipackLibrary {
 
-	private const val PACKS_REL = "Documents/lpbf/packs"
 	private const val NOTE = "drop packs here.txt"
 
 	fun docsRoot(): File =
@@ -27,13 +27,53 @@ object UnipackLibrary {
 
 	fun packsDir(): File = File(docsRoot(), "packs")
 
-	fun packZips(): List<File> = listIn(packsDir())
+	/** Visible items in a folder. Prefers MediaStore on Q+ so user-placed files appear. */
+	fun listVisible(context: Context, relative: String): List<File> {
+		val dir = File(docsRoot(), relative.removePrefix("Documents/lpbf/").removePrefix("/"))
+		dir.mkdirs()
+		val seen = LinkedHashSet<String>()
+		val out = ArrayList<File>()
 
-	fun listIn(dir: File): List<File> =
-		dir.listFiles()
-			?.filter { it.isFile && it.name.endsWith(".zip", ignoreCase = true) || it.isDirectory }
-			?.sortedBy { it.name.lowercase() }
-			.orEmpty()
+		// MediaStore first on Q+
+		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+			try {
+				val resolver = context.contentResolver
+				val collection = MediaStore.Files.getContentUri("external")
+				val projection = arrayOf(
+					MediaStore.MediaColumns._ID,
+					MediaStore.MediaColumns.DISPLAY_NAME,
+					MediaStore.MediaColumns.RELATIVE_PATH
+				)
+				val selection = "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?"
+				val args = arrayOf("${relative.trimEnd('/')}%")
+				resolver.query(collection, projection, selection, args, null)?.use { cursor ->
+					val nameCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
+					val pathCol = cursor.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH)
+					while (cursor.moveToNext()) {
+						val name = cursor.getString(nameCol) ?: continue
+						if (name == NOTE || name.startsWith(".")) continue
+						val rel = if (pathCol >= 0) cursor.getString(pathCol) ?: "" else ""
+						if (!rel.lowercase().startsWith(relative.lowercase())) continue
+						if (seen.add(name.lowercase())) {
+							// Represent as a File under the expected directory so callers stay simple
+							out.add(File(dir, name))
+						}
+					}
+				}
+			} catch (_: Exception) {
+			}
+		}
+
+		// Always merge direct File listing (for files the app created itself)
+		dir.listFiles()?.forEach { f ->
+			if (f.name == NOTE || f.name.startsWith(".")) return@forEach
+			if (seen.add(f.name.lowercase())) out.add(f)
+		}
+
+		return out.sortedBy { it.name.lowercase() }
+	}
+
+	fun packZips(context: Context): List<File> = listVisible(context, "Documents/lpbf/packs")
 
 	/** Zips a pack into Documents/lpbf/packs. */
 	fun store(context: Context, extractDir: File, title: String): String? {
@@ -74,18 +114,17 @@ object UnipackLibrary {
 
 	private fun sweepImport(context: Context): Int {
 		var added = 0
-		added += sweepFolder(context, File(docsRoot(), "import/zips")) { takeZip(context, it) }
-		added += sweepFolder(context, File(docsRoot(), "import/unzipped")) {
+		added += sweepFolder(context, "Documents/lpbf/import/zips") { takeZip(context, it) }
+		added += sweepFolder(context, "Documents/lpbf/import/unzipped") {
 			if (it.isDirectory) takeFolder(context, it, it.name) else 0
 		}
-		added += sweepFolder(context, File(docsRoot(), "import/precuts")) { takePrecut(context, it) }
+		added += sweepFolder(context, "Documents/lpbf/import/precuts") { takePrecut(context, it) }
 		return added
 	}
 
-	private fun sweepFolder(context: Context, dir: File, handler: (File) -> Int): Int {
-		dir.mkdirs()
+	private fun sweepFolder(context: Context, relative: String, handler: (File) -> Int): Int {
 		var added = 0
-		dir.listFiles()?.filter { it.name != NOTE && !it.name.startsWith(".") }?.forEach { child ->
+		listVisible(context, relative).forEach { child ->
 			added += handler(child)
 		}
 		return added
@@ -95,7 +134,6 @@ object UnipackLibrary {
 		val lights = try { lightsInZip(file) } catch (_: Exception) { emptyList() }
 		val label = file.name.removeSuffix(".zip").removeSuffix(".ZIP")
 		val added = if (lights.isNotEmpty()) importTexts(context, label, lights).second else 0
-		// Always keep the full pack even if no lights
 		if (moveToPacks(file)) return added
 		reject(file, "Could not move zip into packs/")
 		return 0
@@ -115,11 +153,8 @@ object UnipackLibrary {
 	}
 
 	private fun takePrecut(context: Context, file: File): Int {
-		// Same as full pack, but we can leave a marker if desired
 		return if (file.isDirectory) takeFolder(context, file, file.name) else takeZip(context, file)
 	}
-
-	private fun takeLooseFile(context: Context, file: File): Int = 0 // unused for now
 
 	private fun importTexts(context: Context, label: String, texts: List<Pair<String, String>>): Pair<Int, Int> {
 		val known = PatternShortcutStore.signatures(context).toMutableSet()
@@ -138,8 +173,6 @@ object UnipackLibrary {
 		}
 		return parsed to added
 	}
-
-	// ... (lightsIn, lightsInZip, readCapped, innerZips, fixSoundExtensions, sniffAudio, looksLikeKeyLed unchanged)
 
 	private fun moveToPacks(file: File): Boolean {
 		val dest = uniqueFile(packsDir(), file.name)
@@ -206,9 +239,9 @@ object UnipackLibrary {
 	}
 
 	private fun listZips(context: Context): List<NamedZip> {
-		// Simplified: prefer File listing under packs/ for now
-		return packsDir().listFiles()?.filter { it.isFile && it.name.endsWith(".zip", ignoreCase = true) }
-			?.map { NamedZip(it.name) { it.inputStream() } }.orEmpty()
+		return listVisible(context, "Documents/lpbf/packs")
+			.filter { it.isFile && it.name.endsWith(".zip", ignoreCase = true) }
+			.map { NamedZip(it.name) { it.inputStream() } }
 	}
 
 	private fun zipNames(context: Context): Set<String> =
