@@ -587,10 +587,23 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 				}
 
 				// Copy audio into stable import dir (cache trees can be wiped)
-				val stableAudio = java.io.File(importDir(context), "als_${System.currentTimeMillis()}_${audio.name}")
+				var stableAudio = java.io.File(importDir(context), "als_${System.currentTimeMillis()}_${audio.name}")
 				audio.copyTo(stableAudio, overwrite = true)
 
-				setStatus("Decoding ${audio.name} @ ${result.bpm} BPM...")
+				// AIFF is not supported by Android MediaExtractor on most devices.
+				val ext = stableAudio.extension.lowercase()
+				if (ext == "aif" || ext == "aiff") {
+					setStatus("Converting AIFF to WAV...")
+					val wav = java.io.File(stableAudio.parentFile, stableAudio.nameWithoutExtension + ".wav")
+					if (com.bobbypfreely.lpbf.audio.AiffToWav.convert(stableAudio, wav)) {
+						stableAudio = wav
+					} else {
+						setStatus("AIFF conversion failed. Try exporting the track as WAV from Ableton.")
+						return@thread
+					}
+				}
+
+				setStatus("Decoding ${stableAudio.name} @ ${result.bpm} BPM...")
 				val decoded = com.bobbypfreely.lpbf.audio.AudioDecoder.decode(stableAudio.absolutePath)
 
 				activity?.runOnUiThread {
