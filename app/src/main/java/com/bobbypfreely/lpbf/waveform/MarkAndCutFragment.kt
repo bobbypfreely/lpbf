@@ -430,5 +430,3 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 	override fun waveformTouchEnd() {}
 	override fun waveformFling(x: Float) {}
 	override fun waveformDraw() {}
-	override fun waveformZoomIn() {}
-	override fun waveformZoomOut() {}
