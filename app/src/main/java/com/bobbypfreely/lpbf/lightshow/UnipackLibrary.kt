@@ -3,6 +3,9 @@ package com.bobbypfreely.lpbf.lightshow
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.documentfile.provider.DocumentFile
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
@@ -22,6 +25,25 @@ object UnipackLibrary {
 
 	private const val NOTE = "drop packs here.txt"
 
+	
+	private const val PREF = "lpbf_library"
+	private const val KEY_TREE = "tree_uri"
+
+	fun treeUri(context: Context): Uri? {
+		val s = context.getSharedPreferences(PREF, Context.MODE_PRIVATE).getString(KEY_TREE, null) ?: return null
+		return try { Uri.parse(s) } catch (_: Exception) { null }
+	}
+
+	fun grantTree(context: Context, uri: Uri) {
+		val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+		try {
+			context.contentResolver.takePersistableUriPermission(uri, flags)
+		} catch (_: Exception) {}
+		context.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putString(KEY_TREE, uri.toString()).apply()
+	}
+
+	fun hasGrant(context: Context): Boolean = treeUri(context) != null
+
 	fun docsRoot(): File =
 		File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS), "lpbf")
 
@@ -29,6 +51,10 @@ object UnipackLibrary {
 
 	/** Visible items in a folder. Prefers MediaStore on Q+ so user-placed files appear. */
 	fun listVisible(context: Context, relative: String): List<File> {
+		// Prefer SAF tree when the user has granted Documents/lpbf (or a parent).
+		val saf = listFromSaf(context, relative)
+		if (saf.isNotEmpty()) return saf
+
 		val dir = File(docsRoot(), relative.removePrefix("Documents/lpbf/").removePrefix("/"))
 		dir.mkdirs()
 		val seen = LinkedHashSet<String>()
@@ -70,6 +96,33 @@ object UnipackLibrary {
 			if (seen.add(f.name.lowercase())) out.add(f)
 		}
 
+		return out.sortedBy { it.name.lowercase() }
+	}
+
+	
+	private fun listFromSaf(context: Context, relative: String): List<File> {
+		val uri = treeUri(context) ?: return emptyList()
+		val root = DocumentFile.fromTreeUri(context, uri) ?: return emptyList()
+		// relative is like "Documents/lpbf/packs" or "Documents/lpbf/import/zips"
+		val want = relative.removePrefix("Documents/lpbf/").removePrefix("/").trim('/')
+		val parts = if (want.isEmpty()) emptyList() else want.split('/')
+		var dir = root
+		for (part in parts) {
+			val next = dir.findFile(part) ?: return emptyList()
+			if (!next.isDirectory) return emptyList()
+			dir = next
+		}
+		val out = ArrayList<File>()
+		dir.listFiles().forEach { doc ->
+			if (doc.name == null || doc.name == NOTE || doc.name!!.startsWith(".")) return@forEach
+			// Represent as a File under cache so callers that only need name still work;
+			// real open path is resolved via the URI when needed.
+			val name = doc.name!!
+			val fake = File(context.cacheDir, "saf_$name")
+			// stash the uri in a sidecar so open can resolve it
+			try { File(fake.parentFile, fake.name + ".uri").writeText(doc.uri.toString()) } catch (_: Exception) {}
+			out.add(fake)
+		}
 		return out.sortedBy { it.name.lowercase() }
 	}
 

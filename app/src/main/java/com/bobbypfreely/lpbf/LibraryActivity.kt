@@ -47,6 +47,15 @@ class LibraryActivity : AppCompatActivity() {
 		if (uri != null) openPad("ableton", uri = uri)
 	}
 
+	private val grantLibrary = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+		if (uri != null) {
+			val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+			try { contentResolver.takePersistableUriPermission(uri, flags) } catch (_: Exception) {}
+			UnipackLibrary.grantTree(this, uri)
+			showCurrent()
+		}
+	}
+
 	override fun onCreate(savedInstanceState: Bundle?) {
 		super.onCreate(savedInstanceState)
 		setContentView(R.layout.activity_library)
@@ -77,6 +86,7 @@ class LibraryActivity : AppCompatActivity() {
 		actions.addView(action("Clips") { pickClips.launch(arrayOf("audio/*")) })
 		actions.addView(action("Ableton") { pickAbleton.launch(null) })
 		actions.addView(action("Recover") { recover() })
+		actions.addView(action("Grant") { grantLibrary.launch(null) })
 	}
 
 	private fun tab(label: String, key: String): TextView = action(label) {
@@ -94,7 +104,9 @@ class LibraryActivity : AppCompatActivity() {
 		val items = UnipackLibrary.listVisible(this, relative)
 		count.text = if (items.isEmpty()) "Nothing in $currentTab" else "${items.size} in $currentTab"
 		empty.visibility = if (items.isEmpty()) android.view.View.VISIBLE else android.view.View.GONE
-		empty.text = when (currentTab) {
+		empty.text = if (!UnipackLibrary.hasGrant(this)) {
+			"Grant access to Documents/lpbf to see dropped packs."
+		} else when (currentTab) {
 			"zips" -> "Drop finished .zip packs here."
 			"unzipped" -> "Drop full project folders here."
 			"precuts" -> "Drop incomplete packs or cut tracks here."
@@ -141,9 +153,24 @@ class LibraryActivity : AppCompatActivity() {
 	}
 
 	private fun openPack(file: File, icon: ImageView) {
+		// SAF items are represented as cache files with a .uri sidecar.
+		val sidecar = File(file.parentFile, file.name + ".uri")
+		val path = if (sidecar.isFile) {
+			// Copy the document into a real cache file so MainActivity can open it as a File.
+			val uri = android.net.Uri.parse(sidecar.readText().trim())
+			val dest = File(cacheDir, "saf_open_" + file.name.removePrefix("saf_"))
+			try {
+				contentResolver.openInputStream(uri)?.use { input ->
+					dest.outputStream().use { input.copyTo(it) }
+				}
+				dest.absolutePath
+			} catch (_: Exception) {
+				file.absolutePath
+			}
+		} else file.absolutePath
 		val intent = Intent(this, MainActivity::class.java)
 			.putExtra(EXTRA_KIND, "pack")
-			.putExtra(EXTRA_PATH, file.absolutePath)
+			.putExtra(EXTRA_PATH, path)
 		val opts = ActivityOptions.makeSceneTransitionAnimation(this, icon, "pack_pad")
 		startActivity(intent, opts.toBundle())
 	}
