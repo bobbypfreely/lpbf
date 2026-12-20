@@ -84,7 +84,9 @@ class LibraryActivity : AppCompatActivity() {
 		actions.addView(tab("Precut", "precuts"))
 		actions.addView(action("New") { pickAudio.launch(arrayOf("audio/*")) })
 		actions.addView(action("Clips") { pickClips.launch(arrayOf("audio/*")) })
-		actions.addView(action("Ableton") { pickAbleton.launch(null) })
+		// Ableton import stays in the code (AlsReader + importAbletonProject) but is hidden
+		// for the public release until pad mapping is solid. Re-enable by uncommenting.
+		// actions.addView(action("Ableton") { pickAbleton.launch(null) })
 		actions.addView(action("Recover") { recover() })
 		actions.addView(action("Grant") { grantLibrary.launch(null) })
 	}
