@@ -113,14 +113,17 @@ object UnipackLibrary {
 		val parts = if (want.isEmpty()) emptyList() else want.split('/')
 		// Walk down, case-insensitive. If the user granted the exact subfolder, parts may be empty relative to root.
 		var dir = root
-		for (part in parts) {
-			val next = findChild(dir, part) ?: run {
-				// If we can't walk further, and the root name already matches the last wanted part, use root.
+		var i = 0
+		while (i < parts.size) {
+			val part = parts[i]
+			val next = findChild(dir, part)
+			if (next == null || !next.isDirectory) {
+				// User may have granted the exact target folder already.
 				if (parts.lastOrNull()?.equals(dir.name, ignoreCase = true) == true) break
 				return emptyList()
 			}
-			if (!next.isDirectory) return emptyList()
 			dir = next
+			i++
 		}
 		val out = ArrayList<File>()
 		dir.listFiles().forEach { doc ->
