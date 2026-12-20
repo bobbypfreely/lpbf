@@ -90,8 +90,18 @@ class LibraryActivity : AppCompatActivity() {
 	}
 
 	private fun tab(label: String, key: String): TextView = action(label) {
-		currentTab = key
-		showCurrent()
+		if (currentTab == key) {
+			// Second press on the same tab opens the picker for that type.
+			when (key) {
+				"zips" -> pickZip.launch(arrayOf("application/zip", "*/*"))
+				"unzipped" -> pickFolder.launch(null)
+				"precuts" -> pickClips.launch(arrayOf("audio/*", "application/zip", "*/*"))
+				else -> pickZip.launch(arrayOf("application/zip", "*/*"))
+			}
+		} else {
+			currentTab = key
+			showCurrent()
+		}
 	}
 
 	private fun showCurrent() {

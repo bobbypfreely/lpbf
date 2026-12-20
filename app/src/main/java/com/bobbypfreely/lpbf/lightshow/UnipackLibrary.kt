@@ -100,15 +100,25 @@ object UnipackLibrary {
 	}
 
 	
+	
+	private fun findChild(dir: DocumentFile, name: String): DocumentFile? {
+		return dir.listFiles().firstOrNull { it.name.equals(name, ignoreCase = true) }
+	}
+
 	private fun listFromSaf(context: Context, relative: String): List<File> {
 		val uri = treeUri(context) ?: return emptyList()
 		val root = DocumentFile.fromTreeUri(context, uri) ?: return emptyList()
 		// relative is like "Documents/lpbf/packs" or "Documents/lpbf/import/zips"
 		val want = relative.removePrefix("Documents/lpbf/").removePrefix("/").trim('/')
 		val parts = if (want.isEmpty()) emptyList() else want.split('/')
+		// Walk down, case-insensitive. If the user granted the exact subfolder, parts may be empty relative to root.
 		var dir = root
 		for (part in parts) {
-			val next = dir.findFile(part) ?: return emptyList()
+			val next = findChild(dir, part) ?: run {
+				// If we can't walk further, and the root name already matches the last wanted part, use root.
+				if (parts.lastOrNull()?.equals(dir.name, ignoreCase = true) == true) break
+				return emptyList()
+			}
 			if (!next.isDirectory) return emptyList()
 			dir = next
 		}
