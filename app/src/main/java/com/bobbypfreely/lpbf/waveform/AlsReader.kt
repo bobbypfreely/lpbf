@@ -305,6 +305,32 @@ object AlsReader {
 		return PressLayout(cuts, presses.size - skipped, skipped, lightsUsed)
 	}
 
+
+	/** Full-track lightshow from light MIDI. Falls back to all mapped notes if no Light-named track. */
+	fun lightshowPattern(result: AlsReadResult, trackDurationMs: Int): Pattern? {
+		val events = if (result.lightEvents.isNotEmpty()) {
+			result.lightEvents
+		} else {
+			// No track named Light: treat mapped MIDI notes as the lightshow.
+			result.marks.mapNotNull { mark ->
+				val note = mark.midiNote ?: return@mapNotNull null
+				val pad = midiNoteToPad(note) ?: return@mapNotNull null
+				if (mark.timeMs <= 0 || mark.timeMs >= trackDurationMs) return@mapNotNull null
+				LightEvent(
+					x = pad.x, y = pad.y, chain = pad.chain,
+					velocity = mark.velocity,
+					colorIndex = velocityToColorIndex(mark.velocity),
+					startMs = mark.timeMs,
+					durationMs = mark.durationMs.coerceAtLeast(1),
+					midiNote = note,
+					beat = mark.beat,
+				)
+			}
+		}
+		if (events.isEmpty() || trackDurationMs <= 0) return null
+		return patternFor(events, 0, trackDurationMs)
+	}
+
 	private fun patternFor(events: List<LightEvent>, segStart: Int, segDuration: Int): Pattern? {
 		if (events.isEmpty() || segDuration <= 0) return null
 		val frames = ArrayList<Keyframe>(events.size * 2)

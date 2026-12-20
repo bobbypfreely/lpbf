@@ -611,24 +611,14 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 					viewModel.setDecodedAudio(decoded, stableAudio.absolutePath)
 					pruneOldImports(stableAudio.absolutePath)
 
-					val layout = AlsReader.layoutPresses(result, decoded.totalDurationMs)
-					val placed = if (layout.cuts.isNotEmpty()) {
-						viewModel.applyAlsCuts(layout.cuts)
-					} else {
-						var count = 0
-						for (mark in result.marks) {
-							val t = mark.timeMs
-							if (t <= 0 || t >= decoded.totalDurationMs) continue
-							val before = viewModel.markingSession.value?.segmentCount ?: 0
-							viewModel.dropMark(t)
-							val after = viewModel.markingSession.value?.segmentCount ?: 0
-							if (after > before) count++
-						}
-						val session = viewModel.markingSession.value
-						if (session != null && session.segmentCount > 0 && session.lastMarkMs() < decoded.totalDurationMs) {
-							viewModel.dropMark(decoded.totalDurationMs)
-						}
-						count
+					// Lights first: MIDI is the lightshow. Do not auto-cut the audio.
+					val pattern = AlsReader.lightshowPattern(result, decoded.totalDurationMs)
+					val lightCount = if (result.lightEvents.isNotEmpty()) result.lightEvents.size else result.marks.size
+					if (pattern != null) {
+						com.bobbypfreely.lpbf.lightshow.PatternShortcutStore.save(
+							requireContext().applicationContext,
+							pattern.copy(name = result.title.ifBlank { "Ableton lights" }),
+						)
 					}
 
 					val warnBody = result.warnings.joinToString("; ")
@@ -637,16 +627,15 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 					} else {
 						" Warnings: " + if (warnBody.length > 400) warnBody.take(400) + "..." else warnBody
 					}
-					val mapped = if (layout.cuts.isEmpty()) {
-						"no drum-rack notes, $placed time mark(s)"
+					val mapped = if (pattern == null) {
+						"no mapped light MIDI"
 					} else {
-						"${layout.mapped} pad press(es), $placed on the grid, ${layout.lightsUsed} light event(s)" +
-							if (layout.skippedOverlap > 0) ", ${layout.skippedOverlap} overlap(s) skipped" else ""
+						"$lightCount light note(s) saved as a lightshow"
 					}
-					statusText.text = "Ableton '${result.title}' ${result.bpm} BPM, $mapped.$warn"
+					statusText.text = "Ableton '${result.title}' ${result.bpm} BPM, full track loaded, $mapped.$warn"
 					viewModel.logDebug(
-						"Als import: bpm=${result.bpm} marks=${result.marks.size} mapped=${layout.mapped} " +
-							"placed=$placed lights=${layout.lightsUsed} audio=${audio.name}"
+						"Als import: bpm=${result.bpm} marks=${result.marks.size} lights=${result.lightEvents.size} " +
+							"audio=${audio.name} lightshow=${pattern != null}"
 					)
 				}
 			} catch (e: Exception) {
