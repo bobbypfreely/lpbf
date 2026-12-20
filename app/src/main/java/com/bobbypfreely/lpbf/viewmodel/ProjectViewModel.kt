@@ -246,7 +246,14 @@ class ProjectViewModel : ViewModel(), PadInputListener {
 		val clamped = atMs.coerceIn(0, duration)
 		logDebug("dropMark(raw=$atMs clamped=$clamped), lastMark=${session.lastMarkMs()} duration=$duration")
 		if (clamped <= session.lastMarkMs()) {
-			logDebug("Ignored: $clamped <= lastMark=${session.lastMarkMs()} (at/past previous mark or end)")
+			// Insert inside an existing segment instead of ignoring.
+			val inserted = session.insertMark(clamped, null)
+			if (inserted != null) {
+				logDebug("Inserted mark at $clamped (split segment $inserted)")
+				notifySegmentsChanged()
+			} else {
+				logDebug("Ignored: $clamped not inside any segment (lastMark=${session.lastMarkMs()})")
+			}
 			return
 		}
 		when (val result = session.recordMark(clamped, null)) {

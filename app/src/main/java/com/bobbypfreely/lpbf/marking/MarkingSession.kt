@@ -102,6 +102,33 @@ class MarkingSession(private val trackDurationMs: Int) {
 		return commitMark(clamped, button, loop, wormhole)
 	}
 
+
+	/**
+	 * Inserts a mark inside an existing segment (before the last mark).
+	 * Splits that segment; later marks keep their times.
+	 * Returns the new segment index, or null if the position is not between marks.
+	 */
+	fun insertMark(atMs: Int, button: ButtonRef? = null): Int? {
+		checkNotSpliced()
+		if (atMs <= 0 || atMs >= trackDurationMs) return null
+		// Find the segment that contains atMs (marks[i] < atMs < marks[i+1])
+		var splitAt = -1
+		for (i in 0 until marks.size - 1) {
+			if (atMs > marks[i] && atMs < marks[i + 1]) {
+				splitAt = i
+				break
+			}
+		}
+		if (splitAt < 0) return null
+		pushUndoSnapshot()
+		marks.add(splitAt + 1, atMs)
+		segmentButtons.add(splitAt + 1, button)
+		segmentPatterns.add(splitAt + 1, null)
+		segmentLoops.add(splitAt + 1, 1)
+		segmentWormholes.add(splitAt + 1, -1)
+		return splitAt + 1
+	}
+
 	fun resolveCapAutoSplit(button: ButtonRef?, loop: Int = 1, wormhole: Int = -1): RecordResult.Committed {
 		checkNotSpliced()
 		val autoMs = (marks.last() + MAX_SEGMENT_MS).coerceAtMost(trackDurationMs)
