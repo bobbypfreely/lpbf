@@ -443,6 +443,11 @@ class MainActivity : AppCompatActivity() {
 			}
 			ProjectViewModel.UiMode.HYBRID -> { }
 			ProjectViewModel.UiMode.LIGHTS -> {
+				// LED must not keep a pad or the song playing. Stop everything first.
+				stopAutoPlaySequence()
+				if (::harness.isInitialized) {
+					try { harness.release() } catch (_: Exception) {}
+				}
 				if (!leftOpen) setLeftOpen(true)
 				if (rightOpen) setRightOpen(false)
 				if (bottomOpen) setBottomOpen(false)
