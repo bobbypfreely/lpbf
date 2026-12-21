@@ -61,8 +61,6 @@ object UnipackLibrary {
 		val saf = listFromSaf(context, relative)
 		if (saf.isNotEmpty()) return saf
 
-		val dir = File(docsRoot(), relative.removePrefix("Documents/lpbf/").removePrefix("/"))
-		dir.mkdirs()
 		val seen = LinkedHashSet<String>()
 		val out = ArrayList<File>()
 
