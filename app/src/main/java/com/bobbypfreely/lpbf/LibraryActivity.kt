@@ -75,10 +75,6 @@ class LibraryActivity : AppCompatActivity() {
 		count = findViewById(R.id.libraryCount)
 		setupTabs()
 		ensureDocumentsAccess()
-		thread(name = "lpbf-unipack-library") {
-			UnipackLibrary.importAll(applicationContext)
-			runOnUiThread { showCurrent() }
-		}
 		showCurrent()
 	}
 
@@ -102,28 +98,38 @@ class LibraryActivity : AppCompatActivity() {
 	}
 
 	private fun tab(label: String, key: String): TextView = action(label) {
-		if (currentTab == key) {
-			// Second press on the same tab opens the picker for that type.
-			when (key) {
-				"zips" -> pickZip.launch(arrayOf("application/zip", "*/*"))
-				"unzipped" -> pickFolder.launch(null)
-				"precuts" -> pickClips.launch(arrayOf("audio/*", "application/zip", "*/*"))
-				else -> pickZip.launch(arrayOf("application/zip", "*/*"))
-			}
-		} else {
-			currentTab = key
-			showCurrent()
-		}
+		currentTab = key
+		showCurrent()
 	}
 
 	private fun showCurrent() {
+		val tab = currentTab
+		count.text = "Loading $tab..."
+		thread(name = "lpbf-list") {
+			val items = try {
+				UnipackLibrary.listVisible(applicationContext, when (tab) {
+					"zips" -> "Documents/lpbf/import/zips"
+					"unzipped" -> "Documents/lpbf/import/unzipped"
+					"precuts" -> "Documents/lpbf/import/precuts"
+					else -> "Documents/lpbf/packs"
+				})
+			} catch (_: Exception) {
+				emptyList()
+			}
+			runOnUiThread {
+				if (currentTab != tab) return@runOnUiThread
+				renderList(items)
+			}
+		}
+	}
+
+	private fun renderList(items: List<java.io.File>) {
 		val relative = when (currentTab) {
 			"zips" -> "Documents/lpbf/import/zips"
 			"unzipped" -> "Documents/lpbf/import/unzipped"
 			"precuts" -> "Documents/lpbf/import/precuts"
 			else -> "Documents/lpbf/packs"
 		}
-		val items = UnipackLibrary.listVisible(this, relative)
 		count.text = if (items.isEmpty()) "Nothing in $currentTab" else "${items.size} in $currentTab"
 		empty.visibility = if (items.isEmpty()) android.view.View.VISIBLE else android.view.View.GONE
 		empty.text = when (currentTab) {

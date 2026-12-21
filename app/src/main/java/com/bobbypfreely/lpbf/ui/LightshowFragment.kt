@@ -963,6 +963,15 @@ class LightshowFragment : Fragment(R.layout.fragment_lightshow) {
 	}
 
 	private fun refresh() {
+		try {
+			refreshInner()
+		} catch (e: Exception) {
+			android.util.Log.e("LightshowFragment", "refresh failed", e)
+			if (::statusText.isInitialized) statusText.text = "LED error: ${e.javaClass.simpleName}"
+		}
+	}
+
+	private fun refreshInner() {
 		val session = viewModel.markingSession.value
 		val activeChain = viewModel.currentChain.value ?: 0
 		val selected = viewModel.selectedLightshowSegment.value
