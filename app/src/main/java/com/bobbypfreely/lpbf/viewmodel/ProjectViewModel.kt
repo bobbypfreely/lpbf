@@ -810,7 +810,8 @@ class ProjectViewModel : ViewModel(), PadInputListener {
 				enterUiMode(UiMode.LIGHTS)
 				emitTop(TopAction.LIGHTS)
 			} else if (_lightTricks.value != true) {
-				// Second press turns tricks on. Do not auto-pick a cut or start playback.
+				// Tricks need a selected cut to show. Selecting does not start playback.
+				if (_selectedLightshowSegment.value == null) selectFirstLightCut()
 				setLightTricks(true)
 				emitTop(TopAction.LIGHT_EDIT)
 			} else {
