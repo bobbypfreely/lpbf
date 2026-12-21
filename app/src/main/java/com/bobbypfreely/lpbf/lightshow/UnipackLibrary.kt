@@ -51,7 +51,13 @@ object UnipackLibrary {
 
 	/** Visible items in a folder. Prefers MediaStore on Q+ so user-placed files appear. */
 	fun listVisible(context: Context, relative: String): List<File> {
-		// Prefer SAF tree when the user has granted Documents/lpbf (or a parent).
+		// One folder the user can see: Documents/lpbf. Use it when the OS lets us.
+		val dir = File(docsRoot(), relative.removePrefix("Documents/lpbf/").removePrefix("/"))
+		dir.mkdirs()
+		val direct = dir.listFiles()?.filter { it.name != NOTE && !it.name.startsWith(".") }.orEmpty()
+		if (direct.isNotEmpty()) return direct.sortedBy { it.name.lowercase() }
+
+		// Fall back to the grant only if the direct folder is empty (scoped storage hid it).
 		val saf = listFromSaf(context, relative)
 		if (saf.isNotEmpty()) return saf
 

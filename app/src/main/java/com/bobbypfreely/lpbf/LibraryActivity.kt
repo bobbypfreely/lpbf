@@ -3,6 +3,9 @@ package com.bobbypfreely.lpbf
 import android.app.ActivityOptions
 import android.content.ClipData
 import android.content.Intent
+import android.os.Build
+import android.os.Environment
+import android.provider.Settings
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -56,6 +59,20 @@ class LibraryActivity : AppCompatActivity() {
 		}
 	}
 
+
+	private fun ensureDocumentsAccess() {
+		if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+		if (Environment.isExternalStorageManager()) return
+		try {
+			startActivity(
+				Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION)
+					.setData(android.net.Uri.parse("package:$packageName")),
+			)
+		} catch (_: Exception) {
+			startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+		}
+	}
+
 	override fun onCreate(savedInstanceState: Bundle?) {
 		super.onCreate(savedInstanceState)
 		setContentView(R.layout.activity_library)
@@ -63,6 +80,7 @@ class LibraryActivity : AppCompatActivity() {
 		empty = findViewById(R.id.libraryEmpty)
 		count = findViewById(R.id.libraryCount)
 		setupTabs()
+		ensureDocumentsAccess()
 		thread(name = "lpbf-unipack-library") {
 			UnipackLibrary.importAll(applicationContext)
 			runOnUiThread { showCurrent() }
