@@ -59,11 +59,7 @@ object UnipackReader {
 	}
 
 	fun read(rootFolder: File): UnipackReadResult {
-		val actualRoot = if (hasPackFiles(rootFolder)) {
-			rootFolder
-		} else {
-			rootFolder.listFiles()?.singleOrNull { it.isDirectory && hasPackFiles(it) } ?: rootFolder
-		}
+		val actualRoot = resolvePackRoot(rootFolder)
 
 		val warnings = mutableListOf<String>()
 
@@ -196,6 +192,19 @@ object UnipackReader {
 			autoPlayRaw = autoPlayRaw,
 			warnings = warnings,
 		)
+	}
+
+
+	/** Zip often wraps the pack: Alone.zip/Alone/keyLed. Use the folder that has the pack. */
+	private fun resolvePackRoot(root: File): File {
+		if (hasPackFiles(root)) return root
+		val kids = root.listFiles()?.filter { it.isDirectory }.orEmpty()
+		kids.firstOrNull { hasPackFiles(it) }?.let { return it }
+		// One more level: wrapper/wrapper/pack
+		for (kid in kids) {
+			kid.listFiles()?.firstOrNull { it.isDirectory && hasPackFiles(it) }?.let { return it }
+		}
+		return root
 	}
 
 	private fun hasPackFiles(dir: File): Boolean {
