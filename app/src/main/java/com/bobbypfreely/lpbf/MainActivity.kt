@@ -746,6 +746,7 @@ class MainActivity : AppCompatActivity() {
 	/** Pad LED on connected Launchpad + FlightWall Mini (no-op if nothing connected). */
 	private fun sendHardwarePadLed(x: Int, y: Int, velocity: Int) {
 		val v = velocity.coerceIn(0, 127)
+		com.bobbypfreely.lpbf.midi.LedEchoGuard.mark(x, y)
 		FlightWallBridge.sendPadVelocity(x, y, v)
 		try {
 			MidiConnection.driver.sendPadLed(x, y, v)

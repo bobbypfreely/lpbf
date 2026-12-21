@@ -7,6 +7,7 @@ import com.bobbypfreely.lpbf.lightshow.LedAnimation
 import com.bobbypfreely.lpbf.lightshow.Pattern
 import com.bobbypfreely.lpbf.lightshow.PatternCompiler
 import com.bobbypfreely.lpbf.manager.LaunchpadColor
+import com.bobbypfreely.lpbf.midi.LedEchoGuard
 import com.bobbypfreely.lpbf.midi.MidiConnection
 import com.bobbypfreely.lpbf.ui.VirtualLaunchpadGridView
 
@@ -50,6 +51,7 @@ class LightModuleImpl(
 						val argb = LaunchpadColor.ARGB.getOrElse(vel) { LaunchpadColor.ARGB[0] }.toInt()
 						val paint = if ((argb ushr 24) == 0) 0xFF000000.toInt() or (argb and 0x00FFFFFF) else argb
 						g.setPadLit(x, y, paint)
+						LedEchoGuard.mark(x, y)
 						try { driver.sendPadLed(x, y, vel) } catch (_: Exception) { }
 						FlightWallBridge.sendPadVelocity(x, y, vel)
 					}, at)
@@ -61,6 +63,7 @@ class LightModuleImpl(
 					if (x < 0 || y < 0) continue
 					handler.postDelayed({
 						g.clearPad(x, y)
+						LedEchoGuard.mark(x, y)
 						try { driver.sendPadLed(x, y, 0) } catch (_: Exception) { }
 						FlightWallBridge.sendPadVelocity(x, y, 0)
 					}, at)
