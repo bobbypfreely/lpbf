@@ -139,7 +139,7 @@ class LibraryActivity : AppCompatActivity() {
 				setBackgroundColor(0xFF101018.toInt())
 			}
 			val name = TextView(this).apply {
-				text = item.name.removeSuffix(".zip").removeSuffix(".ZIP")
+				text = item.name.removePrefix("saf_").removeSuffix(".zip").removeSuffix(".ZIP")
 				textSize = 16f
 				setTextColor(0xFFE8EAF0.toInt())
 				layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
