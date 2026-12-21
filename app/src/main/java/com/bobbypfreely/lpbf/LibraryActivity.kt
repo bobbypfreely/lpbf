@@ -182,7 +182,6 @@ class LibraryActivity : AppCompatActivity() {
 	}
 
 	private fun openPack(file: File, icon: ImageView) {
-		// Files already live in Documents/lpbf. Open that path. Do not copy.
 		val name = file.name.removePrefix("saf_")
 		val relative = when (currentTab) {
 			"zips" -> "import/zips"
@@ -194,10 +193,25 @@ class LibraryActivity : AppCompatActivity() {
 			android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOCUMENTS),
 			"lpbf/$relative/$name",
 		)
-		val path = if (docs.exists()) docs.absolutePath else file.absolutePath
-		val intent = Intent(this, MainActivity::class.java)
-			.putExtra(EXTRA_KIND, "pack")
-			.putExtra(EXTRA_PATH, path)
+		// Prefer the real Documents path when the OS lets us see it.
+		if (docs.exists()) {
+			val intent = Intent(this, MainActivity::class.java)
+				.putExtra(EXTRA_KIND, "pack")
+				.putExtra(EXTRA_PATH, docs.absolutePath)
+			val opts = ActivityOptions.makeSceneTransitionAnimation(this, icon, "pack_pad")
+			startActivity(intent, opts.toBundle())
+			return
+		}
+		// List saw it through the grant. Open that same URI instead of emulated/0.
+		val sidecar = File(file.parentFile, file.name + ".uri")
+		val dirFlag = File(file.parentFile, file.name + ".dir")
+		if (sidecar.isFile) {
+			val uri = android.net.Uri.parse(sidecar.readText().trim())
+			val isDir = dirFlag.isFile && dirFlag.readText().trim() == "1"
+			openPad(if (isDir) "folder" else "zip", uri = uri)
+			return
+		}
+		openPad("pack")
 		val opts = ActivityOptions.makeSceneTransitionAnimation(this, icon, "pack_pad")
 		startActivity(intent, opts.toBundle())
 	}

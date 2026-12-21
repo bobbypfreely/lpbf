@@ -1044,6 +1044,7 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 
 	private fun copyDocumentTreeToCache(context: android.content.Context, treeUri: Uri): java.io.File {
 		val root = androidx.documentfile.provider.DocumentFile.fromTreeUri(context, treeUri)
+			?: androidx.documentfile.provider.DocumentFile.fromSingleUri(context, treeUri)
 			?: error("Could not open the selected folder")
 		val targetDir = java.io.File(importDir(context), "lpbf_unipack_folder_${System.currentTimeMillis()}")
 		targetDir.mkdirs()
