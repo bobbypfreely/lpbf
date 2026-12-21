@@ -164,15 +164,21 @@ class LibraryActivity : AppCompatActivity() {
 	}
 
 	private fun openPack(file: File, icon: ImageView) {
-		// SAF items are represented as cache files with a .uri sidecar.
 		val sidecar = File(file.parentFile, file.name + ".uri")
+		val dirFlag = File(file.parentFile, file.name + ".dir")
 		val path = if (sidecar.isFile) {
-			// Copy the document into a real cache file so MainActivity can open it as a File.
 			val uri = android.net.Uri.parse(sidecar.readText().trim())
+			val isDir = dirFlag.isFile && dirFlag.readText().trim() == "1"
 			val dest = File(cacheDir, "saf_open_" + file.name.removePrefix("saf_"))
 			try {
-				contentResolver.openInputStream(uri)?.use { input ->
-					dest.outputStream().use { input.copyTo(it) }
+				if (isDir) {
+					val doc = androidx.documentfile.provider.DocumentFile.fromTreeUri(this, uri)
+						?: androidx.documentfile.provider.DocumentFile.fromSingleUri(this, uri)
+					if (doc != null) copyDocTree(doc, dest)
+				} else {
+					contentResolver.openInputStream(uri)?.use { input ->
+						dest.outputStream().use { input.copyTo(it) }
+					}
 				}
 				dest.absolutePath
 			} catch (_: Exception) {
@@ -184,6 +190,22 @@ class LibraryActivity : AppCompatActivity() {
 			.putExtra(EXTRA_PATH, path)
 		val opts = ActivityOptions.makeSceneTransitionAnimation(this, icon, "pack_pad")
 		startActivity(intent, opts.toBundle())
+	}
+
+
+	private fun copyDocTree(doc: androidx.documentfile.provider.DocumentFile, dest: File) {
+		if (doc.isDirectory) {
+			dest.mkdirs()
+			doc.listFiles().forEach { child ->
+				val name = child.name ?: return@forEach
+				copyDocTree(child, File(dest, name))
+			}
+		} else {
+			dest.parentFile?.mkdirs()
+			contentResolver.openInputStream(doc.uri)?.use { input ->
+				dest.outputStream().use { input.copyTo(it) }
+			}
+		}
 	}
 
 	private fun openPad(kind: String, uri: Uri? = null, uris: List<Uri> = emptyList()) {

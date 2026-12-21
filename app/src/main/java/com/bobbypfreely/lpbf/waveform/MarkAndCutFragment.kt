@@ -417,8 +417,14 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 		statusText.text = "Importing Unipack\u2026"
 		thread(name = "lpbf-import-unipack") {
 			try {
-				val extractDir = java.io.File(importDir(context), "lpbf_unipack_extract_${System.currentTimeMillis()}")
-				com.bobbypfreely.lpbf.unipack.UnipackReader.extractZip(java.io.File(path), extractDir)
+				val src = java.io.File(path)
+				val extractDir = if (src.isDirectory) {
+					src
+				} else {
+					val dir = java.io.File(importDir(context), "lpbf_unipack_extract_${System.currentTimeMillis()}")
+					com.bobbypfreely.lpbf.unipack.UnipackReader.extractZip(src, dir)
+					dir
+				}
 				importFromExtractedDir(context, extractDir)
 			} catch (e: Exception) {
 				android.util.Log.e("MarkAndCutFragment", "Unipack import failed", e)

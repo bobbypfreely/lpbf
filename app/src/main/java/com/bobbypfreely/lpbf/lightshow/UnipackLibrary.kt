@@ -132,8 +132,11 @@ object UnipackLibrary {
 			// real open path is resolved via the URI when needed.
 			val name = doc.name!!
 			val fake = File(context.cacheDir, "saf_$name")
-			// stash the uri in a sidecar so open can resolve it
-			try { File(fake.parentFile, fake.name + ".uri").writeText(doc.uri.toString()) } catch (_: Exception) {}
+			// stash the uri and whether it is a folder so open can copy the real tree
+			try {
+				File(fake.parentFile, fake.name + ".uri").writeText(doc.uri.toString())
+				File(fake.parentFile, fake.name + ".dir").writeText(if (doc.isDirectory) "1" else "0")
+			} catch (_: Exception) {}
 			out.add(fake)
 		}
 		return out.sortedBy { it.name.lowercase() }
