@@ -50,19 +50,13 @@ class LibraryActivity : AppCompatActivity() {
 		if (uri != null) openPad("ableton", uri = uri)
 	}
 
-	private val grantLibrary = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-		if (uri != null) {
-			val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-			try { contentResolver.takePersistableUriPermission(uri, flags) } catch (_: Exception) {}
-			UnipackLibrary.grantTree(this, uri)
-			showCurrent()
-		}
-	}
-
 
 	private fun ensureDocumentsAccess() {
 		if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
 		if (Environment.isExternalStorageManager()) return
+		// One accept is enough. Don't ask again this session if they just came back.
+		if (getSharedPreferences("lpbf_library", MODE_PRIVATE).getBoolean("asked_all_files", false)) return
+		getSharedPreferences("lpbf_library", MODE_PRIVATE).edit().putBoolean("asked_all_files", true).apply()
 		try {
 			startActivity(
 				Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION)
@@ -105,7 +99,6 @@ class LibraryActivity : AppCompatActivity() {
 		actions.addView(action("Ableton") { pickAbleton.launch(null) })
 		// Public release: comment the line above to hide Ableton until pad mapping is solid.
 		actions.addView(action("Recover") { recover() })
-		actions.addView(action("Grant") { grantLibrary.launch(null) })
 	}
 
 	private fun tab(label: String, key: String): TextView = action(label) {
@@ -133,9 +126,7 @@ class LibraryActivity : AppCompatActivity() {
 		val items = UnipackLibrary.listVisible(this, relative)
 		count.text = if (items.isEmpty()) "Nothing in $currentTab" else "${items.size} in $currentTab"
 		empty.visibility = if (items.isEmpty()) android.view.View.VISIBLE else android.view.View.GONE
-		empty.text = if (!UnipackLibrary.hasGrant(this)) {
-			"Grant access to Documents/lpbf to see dropped packs."
-		} else when (currentTab) {
+		empty.text = when (currentTab) {
 			"zips" -> "Drop finished .zip packs here."
 			"unzipped" -> "Drop full project folders here."
 			"precuts" -> "Drop incomplete packs or cut tracks here."
