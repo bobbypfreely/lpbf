@@ -106,7 +106,14 @@ object AbletonAlsImporter {
                                     val rawPath = currentRelativePath ?: currentSampleName
                                     val rawNote = currentReceivingNote
                                     if (rawNote != null && !rawPath.isNullOrBlank()) {
-                                        val midiNote = 128 - rawNote
+                                        // Ableton sometimes stores the note, sometimes 128 - note.
+                                        // Keep whichever lands on the 36..99 grid.
+                                        val inverted = 128 - rawNote
+                                        val midiNote = when {
+                                            rawNote in 36..99 -> rawNote
+                                            inverted in 36..99 -> inverted
+                                            else -> rawNote
+                                        }
                                         val coords = midiNoteToLaunchpadCoords(midiNote)
                                         if (coords != null) {
                                             val fileName = sanitizeFileName(rawPath)

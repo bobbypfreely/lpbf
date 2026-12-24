@@ -605,11 +605,18 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 				activity?.runOnUiThread {
 					if (!isAdded || view == null) return@runOnUiThread
 					viewModel.applyDrumRack(pads, parsed.keySoundText)
-					viewModel.enterUiMode(com.bobbypfreely.lpbf.viewmodel.ProjectViewModel.UiMode.PLAY)
+					viewModel.enterUiMode(com.bobbypfreely.lpbf.viewmodel.ProjectViewModel.UiMode.EDIT)
+					// Paint the pads directly so a missed refresh can't hide them.
+					val grid = (activity as? com.bobbypfreely.lpbf.MainActivity)?.mainLaunchpadGrid()
+					grid?.clearAllPads()
+					pads.forEachIndexed { i, (button, _) ->
+						grid?.setPadLit(button.x, button.y, 0xFF00ADB5.toInt(), "${i + 1}")
+					}
 					val missing = parsed.mappings.size - foundCount
-					statusText.text = "Drum rack: ${parsed.mappings.size} pad(s), $foundCount sample(s) found" +
-						if (missing > 0) ", $missing missing on disk" else "" +
-						". No lights. Press a pad to hear its sample."
+					val sample = parsed.mappings.take(4).joinToString(", ") { "n${it.midiNote}->${it.row},${it.col}" }
+					statusText.text = "Drum rack: ${parsed.mappings.size} pad(s), $foundCount sample(s)" +
+						if (missing > 0) ", $missing missing" else "" +
+						if (sample.isNotEmpty()) ". $sample" else ". none parsed"
 					viewModel.logDebug("Drum rack keySound:\n${parsed.keySoundText}")
 				}
 			} catch (e: Exception) {
