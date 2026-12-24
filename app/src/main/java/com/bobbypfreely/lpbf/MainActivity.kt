@@ -264,7 +264,21 @@ class MainActivity : AppCompatActivity() {
 					launchpadGrid.setPadLit(req.x, req.y, 0xFF00ADB5.toInt(), flash)
 					launchpadGrid.postDelayed({ if (!lightsPlaying) refreshSideLists() }, 220)
 				}
-				playPadPreview(req.startMs, req.endMs, req.pattern)
+				// Drum rack test: play the pad's own sample when one was mapped.
+				val discrete = if (req.x >= 0 && req.y >= 0) {
+					viewModel.soundPathFor(
+						com.bobbypfreely.lpbf.marking.ButtonRef(viewModel.currentChain.value ?: 0, req.x, req.y),
+						req.stackIndex
+					)
+				} else null
+				if (discrete != null && ::harness.isInitialized) {
+					try { harness.fireFile(discrete) } catch (e: Exception) {
+						android.util.Log.e("MainActivity", "drum sample failed", e)
+						playPadPreview(req.startMs, req.endMs, req.pattern)
+					}
+				} else {
+					playPadPreview(req.startMs, req.endMs, req.pattern)
+				}
 				if (viewModel.guideMode.value == true) {
 					viewModel.advanceGuideIfMatch(req.x, req.y); refreshSideLists()
 				}

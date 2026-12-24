@@ -573,7 +573,7 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 	private fun importAbletonProject(treeUri: Uri) {
 		viewModel.releaseTrackMemory()
 		val context = requireContext().applicationContext
-		statusText.text = "Importing Ableton project..."
+		statusText.text = "Importing Ableton drum rack..."
 		thread(name = "lpbf-import-ableton") {
 			try {
 				val projectDir = copyDocumentTreeToCache(context, treeUri)
@@ -582,67 +582,35 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 					setStatus("No .als file in that folder. Pick the Ableton project folder (the one with the .als).")
 					return@thread
 				}
-				setStatus("Reading ${alsFile.name}...")
+				setStatus("Reading drum rack from ${alsFile.name}...")
 
-				val result = AlsReader.read(alsFile, projectDir)
-				val audio = result.audioFile
-				if (audio == null || !audio.isFile) {
-					val hint = result.warnings.joinToString("; ").ifEmpty { "no audio path resolved" }
-					setStatus("Ableton: no audio file on disk. $hint")
-					return@thread
+				val parsed = alsFile.inputStream().use {
+					com.bobbypfreely.lpbf.import.AbletonAlsImporter.parseDrumRack(it)
 				}
 
-				// Copy audio into stable import dir (cache trees can be wiped)
-				var stableAudio = java.io.File(importDir(context), "als_${System.currentTimeMillis()}_${audio.name}")
-				audio.copyTo(stableAudio, overwrite = true)
-
-				// AIFF is not supported by Android MediaExtractor on most devices.
-				val ext = stableAudio.extension.lowercase()
-				if (ext == "aif" || ext == "aiff") {
-					setStatus("Converting AIFF to WAV...")
-					val wav = java.io.File(stableAudio.parentFile, stableAudio.nameWithoutExtension + ".wav")
-					if (com.bobbypfreely.lpbf.audio.AiffToWav.convert(stableAudio, wav)) {
-						stableAudio = wav
-					} else {
-						setStatus("AIFF conversion failed. Try exporting the track as WAV from Ableton.")
-						return@thread
-					}
+				// Resolve each sample under the project folder by filename.
+				val allFiles = projectDir.walkTopDown().filter { it.isFile }.toList()
+				val pads = parsed.mappings.map { m ->
+					// Gemini row is 1=top..8=bottom. Our grid x=0 is bottom. C1 -> (0,0).
+					val x = (8 - m.row).coerceIn(0, 7)
+					val y = (m.col - 1).coerceIn(0, 7)
+					val button = com.bobbypfreely.lpbf.marking.ButtonRef(0, x, y)
+					val want = m.sampleFileName.lowercase()
+					val found = allFiles.firstOrNull { it.name.lowercase() == want }
+						?: allFiles.firstOrNull { it.nameWithoutExtension.lowercase() == want.substringBeforeLast('.') }
+					button to found?.absolutePath
 				}
 
-				setStatus("Decoding ${stableAudio.name} @ ${result.bpm} BPM...")
-				val decoded = com.bobbypfreely.lpbf.audio.AudioDecoder.decode(stableAudio.absolutePath)
-
+				val foundCount = pads.count { it.second != null }
 				activity?.runOnUiThread {
 					if (!isAdded || view == null) return@runOnUiThread
-					viewModel.setDecodedAudio(decoded, stableAudio.absolutePath)
-					pruneOldImports(stableAudio.absolutePath)
-
-					// Lights first: MIDI is the lightshow. Do not auto-cut the audio.
-					val pattern = AlsReader.lightshowPattern(result, decoded.totalDurationMs)
-					val lightCount = if (result.lightEvents.isNotEmpty()) result.lightEvents.size else result.marks.size
-					if (pattern != null) {
-						com.bobbypfreely.lpbf.lightshow.PatternShortcutStore.save(
-							requireContext().applicationContext,
-							pattern.copy(name = result.title.ifBlank { "Ableton lights" }),
-						)
-					}
-
-					val warnBody = result.warnings.joinToString("; ")
-					val warn = if (warnBody.isEmpty()) {
-						""
-					} else {
-						" Warnings: " + if (warnBody.length > 400) warnBody.take(400) + "..." else warnBody
-					}
-					val mapped = if (pattern == null) {
-						"no mapped light MIDI"
-					} else {
-						"$lightCount light note(s) saved as a lightshow"
-					}
-					statusText.text = "Ableton '${result.title}' ${result.bpm} BPM, full track loaded, $mapped.$warn"
-					viewModel.logDebug(
-						"Als import: bpm=${result.bpm} marks=${result.marks.size} lights=${result.lightEvents.size} " +
-							"audio=${audio.name} lightshow=${pattern != null}"
-					)
+					viewModel.applyDrumRack(pads, parsed.keySoundText)
+					viewModel.enterUiMode(com.bobbypfreely.lpbf.viewmodel.ProjectViewModel.UiMode.PLAY)
+					val missing = parsed.mappings.size - foundCount
+					statusText.text = "Drum rack: ${parsed.mappings.size} pad(s), $foundCount sample(s) found" +
+						if (missing > 0) ", $missing missing on disk" else "" +
+						". No lights. Press a pad to hear its sample."
+					viewModel.logDebug("Drum rack keySound:\n${parsed.keySoundText}")
 				}
 			} catch (e: Exception) {
 				android.util.Log.e("MarkAndCutFragment", "Ableton import failed", e)

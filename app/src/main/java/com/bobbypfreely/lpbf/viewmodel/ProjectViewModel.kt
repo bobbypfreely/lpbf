@@ -269,6 +269,33 @@ class ProjectViewModel : ViewModel(), PadInputListener {
 		}
 	}
 
+
+	/**
+	 * Apply a Drum Rack map from AbletonAlsImporter. No lights.
+	 * Gemini coords are 1-indexed, row 1 = top. Our grid is 0-indexed, x=0 = bottom.
+	 * So x = 8 - row, y = col - 1. C1 (row 8, col 1) lands at (0, 0).
+	 */
+	fun applyDrumRack(pads: List<Pair<com.bobbypfreely.lpbf.marking.ButtonRef, String?>>, keySoundText: String) {
+		val session = MarkingSession(60_000)
+		val paths = HashMap<com.bobbypfreely.lpbf.marking.ButtonRef, List<String>>()
+		val presses = ArrayList<com.bobbypfreely.lpbf.unipack.AutoPlayPress>()
+		var cursor = 0
+		pads.forEachIndexed { i, (button, path) ->
+			val end = (cursor + 1000).coerceAtMost(60_000)
+			session.recordMark(end, button)
+			cursor = end
+			if (!path.isNullOrBlank()) paths[button] = listOf(path)
+			presses.add(com.bobbypfreely.lpbf.unipack.AutoPlayPress(button, i * 1000, 0))
+		}
+		_markingSession.value = session
+		setPadSoundPaths(paths)
+		storeImportedKeySoundRaw(keySoundText)
+		setAutoPlay(presses, keySoundText, emptyList())
+		setAutoPlayEnabled(true)
+		notifySegmentsChanged()
+		logDebug("Drum rack: ${pads.size} pad(s), ${paths.size} with a sample")
+	}
+
 	/** Places Ableton slices in order. Each cut's button is the drum-rack pad, not the next one. */
 	fun applyAlsCuts(cuts: List<com.bobbypfreely.lpbf.waveform.AlsReader.LaidCut>): Int {
 		val session = _markingSession.value ?: return 0
