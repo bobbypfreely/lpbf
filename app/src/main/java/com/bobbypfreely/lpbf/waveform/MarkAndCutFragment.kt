@@ -588,20 +588,28 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 					com.bobbypfreely.lpbf.import.AbletonAlsImporter.parseDrumRack(it)
 				}
 
-				// Resolve each sample under the project folder by filename.
-				val allFiles = projectDir.walkTopDown().filter { it.isFile }.toList()
+				// Copy referenced samples into a pack sounds/ via SAF (Gemini relinker).
+				val packDir = java.io.File(importDir(context), "als_pack_${System.currentTimeMillis()}")
+				packDir.mkdirs()
+				java.io.File(packDir, "keySound").writeText(parsed.keySoundText)
+				setStatus("Copying ${parsed.mappings.size} sample(s)...")
+				val relink = kotlinx.coroutines.runBlocking {
+					com.bobbypfreely.lpbf.import.AbletonSampleRelinker.relinkAndCopySamples(
+						context, treeUri, parsed, packDir
+					) { current, total, name ->
+						setStatus("Copying $current/$total $name")
+					}
+				}
+				val soundsDir = java.io.File(packDir, "sounds")
 				val pads = parsed.mappings.map { m ->
 					// Gemini row is 1=top..8=bottom. Our grid x=0 is bottom. C1 -> (0,0).
 					val x = (8 - m.row).coerceIn(0, 7)
 					val y = (m.col - 1).coerceIn(0, 7)
 					val button = com.bobbypfreely.lpbf.marking.ButtonRef(0, x, y)
-					val want = m.sampleFileName.lowercase()
-					val found = allFiles.firstOrNull { it.name.lowercase() == want }
-						?: allFiles.firstOrNull { it.nameWithoutExtension.lowercase() == want.substringBeforeLast('.') }
-					button to found?.absolutePath
+					val copied = java.io.File(soundsDir, m.sampleFileName)
+					button to if (copied.isFile) copied.absolutePath else null
 				}
-
-				val foundCount = pads.count { it.second != null }
+				val foundCount = relink.copiedCount
 				activity?.runOnUiThread {
 					if (!isAdded || view == null) return@runOnUiThread
 					viewModel.applyDrumRack(pads, parsed.keySoundText)
@@ -614,7 +622,7 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 					}
 					val missing = parsed.mappings.size - foundCount
 					val sample = parsed.mappings.take(4).joinToString(", ") { "n${it.midiNote}->${it.row},${it.col}" }
-					statusText.text = "Drum rack: ${parsed.mappings.size} pad(s), $foundCount sample(s)" +
+					statusText.text = "Drum rack: ${parsed.mappings.size} pad(s), $foundCount copied" +
 						if (missing > 0) ", $missing missing" else "" +
 						if (sample.isNotEmpty()) ". $sample" else ". none parsed"
 					viewModel.logDebug("Drum rack keySound:\n${parsed.keySoundText}")
