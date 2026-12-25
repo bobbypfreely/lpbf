@@ -10,7 +10,6 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.fragment.app.Fragment
-import androidx.lifecycle.lifecycleScope
 import androidx.fragment.app.activityViewModels
 import com.bobbypfreely.lpbf.BuildConfig
 import com.bobbypfreely.lpbf.R
@@ -131,14 +130,16 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 		val packDir = targetUniPackDir ?: return@registerForActivityResult
 		if (treeUri == null) return@registerForActivityResult
 		val appContext = requireContext().applicationContext
-		lifecycleScope.launch {
-			val relinkResult = com.bobbypfreely.lpbf.import.AbletonSampleRelinker.relinkAndCopySamples(
-				context = appContext,
-				abletonFolderTreeUri = treeUri,
-				importResult = result,
-				uniPackDir = packDir,
-			) { current, total, fileName ->
-				activity?.runOnUiThread { setStatus("Copying $current/$total $fileName") }
+		thread(name = "lpbf-als-relink") {
+			val relinkResult = kotlinx.coroutines.runBlocking {
+				com.bobbypfreely.lpbf.import.AbletonSampleRelinker.relinkAndCopySamples(
+					context = appContext,
+					abletonFolderTreeUri = treeUri,
+					importResult = result,
+					uniPackDir = packDir,
+				) { current, total, fileName ->
+					activity?.runOnUiThread { setStatus("Copying $current/$total $fileName") }
+				}
 			}
 			java.io.File(packDir, "keySound").writeText(result.keySoundText)
 			activity?.runOnUiThread {
