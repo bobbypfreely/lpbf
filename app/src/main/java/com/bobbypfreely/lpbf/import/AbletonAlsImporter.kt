@@ -11,11 +11,35 @@ enum class AlsSourceType {
     MULTI_SAMPLE_PART
 }
 
+/**
+ * Controls how extracted Ableton samples are laid out on the 8x8 UniPad grid (rows 1..8, cols 1..8).
+ */
+enum class MappingLayout {
+    /**
+     * Natural numeric filename sort (e.g., 000.wav -> 001.wav -> ... -> 010.wav),
+     * laid out row-by-row from top-left (1,1) to bottom-right (8,8).
+     */
+    FILENAME_ORDER,
+
+    /**
+     * Ascending MIDI note order (RootKey / KeyRange Min / ReceivingNote),
+     * laid out row-by-row from top-left (1,1) to bottom-right (8,8).
+     */
+    ROW_BY_ROW_MIDI_NOTE,
+
+    /**
+     * Standard Launchpad User 1 / Drum Rack split-half layout:
+     * Notes 36..67 -> Left 4x8 half (cols 1..4, bottom row 8 up to top row 1)
+     * Notes 68..99 -> Right 4x8 half (cols 5..8, bottom row 8 up to top row 1)
+     */
+    SPLIT_4X8_DRUM_RACK
+}
+
 data class DrumPadMapping(
     val chain: Int,
     val row: Int,             // UniPad 1-indexed row (1 = top, 8 = bottom)
     val col: Int,             // UniPad 1-indexed col (1 = left, 8 = right)
-    val midiNote: Int,        // Standard MIDI note (36 = C1 .. 99 = D#6)
+    val midiNote: Int,        // Standard MIDI note (0..127), or -1 if missing
     val sampleFileName: String,
     val rawRelativePath: String,
     val padName: String? = null,
@@ -31,16 +55,19 @@ data class AlsImportResult(
     val mappings: List<DrumPadMapping>,
     val keySoundText: String,
     val missingNoteCount: Int,
-    val detectedSource: String
+    val detectedSource: String,
+    val layoutUsed: MappingLayout
 )
 
 object AbletonAlsImporter {
 
     private val audioRegex = Regex(".*\\.(wav|mp3|ogg|flac|aif|aiff|m4a)$", RegexOption.IGNORE_CASE)
+    private val leadingDigitsRegex = Regex("^\\d+")
 
     fun parseDrumRack(
         inputStream: InputStream,
-        defaultChain: Int = 1
+        defaultChain: Int = 1,
+        layout: MappingLayout = MappingLayout.FILENAME_ORDER
     ): AlsImportResult {
         val drumRackMappings = mutableListOf<DrumPadMapping>()
         val multiSampleMappings = mutableListOf<DrumPadMapping>()
@@ -153,22 +180,18 @@ object AbletonAlsImporter {
                                     val rawPath = currentRelativePath ?: currentFileName
                                     val rawNote = currentReceivingNote
                                     if (rawNote != null && !rawPath.isNullOrBlank()) {
-                                        val midiNote = 128 - rawNote
-                                        val coords = midiNoteToLaunchpadCoords(midiNote)
-                                        if (coords != null) {
-                                            drumRackMappings.add(
-                                                DrumPadMapping(
-                                                    chain = defaultChain,
-                                                    row = coords.first,
-                                                    col = coords.second,
-                                                    midiNote = midiNote,
-                                                    sampleFileName = sanitizeFileName(rawPath),
-                                                    rawRelativePath = rawPath,
-                                                    padName = currentPartName,
-                                                    sourceType = AlsSourceType.DRUM_RACK
-                                                )
+                                        drumRackMappings.add(
+                                            DrumPadMapping(
+                                                chain = defaultChain,
+                                                row = -1,
+                                                col = -1,
+                                                midiNote = 128 - rawNote,
+                                                sampleFileName = sanitizeFileName(rawPath),
+                                                rawRelativePath = rawPath,
+                                                padName = currentPartName,
+                                                sourceType = AlsSourceType.DRUM_RACK
                                             )
-                                        }
+                                        )
                                     } else if (!rawPath.isNullOrBlank()) {
                                         missingNoteCount++
                                     }
@@ -178,7 +201,6 @@ object AbletonAlsImporter {
 
                             "MultiSamplePart" -> {
                                 if (insideMultiSample && depth == multiSampleDepth) {
-                                    // Prefer FileRef Name/RelativePath, fall back to MultiSamplePart Name if it ends with .wav etc.
                                     val rawPath = currentRelativePath
                                         ?.takeIf { it.isNotBlank() }
                                         ?: currentFileName?.takeIf { it.isNotBlank() }
@@ -187,12 +209,11 @@ object AbletonAlsImporter {
                                     val midiNote = currentKeyMin ?: currentRootKey
 
                                     if (!rawPath.isNullOrBlank()) {
-                                        val coords = midiNote?.let { midiNoteToLaunchpadCoords(it) }
                                         multiSampleMappings.add(
                                             DrumPadMapping(
                                                 chain = defaultChain,
-                                                row = coords?.first ?: -1,
-                                                col = coords?.second ?: -1,
+                                                row = -1,
+                                                col = -1,
                                                 midiNote = midiNote ?: -1,
                                                 sampleFileName = sanitizeFileName(rawPath),
                                                 rawRelativePath = rawPath,
@@ -212,46 +233,100 @@ object AbletonAlsImporter {
             }
         }
 
-        val (selected, source) = when {
-            drumRackMappings.isNotEmpty() -> {
-                drumRackMappings
-                    .associateBy { it.row to it.col }
-                    .values
-                    .sortedWith(compareBy({ it.row }, { it.col })) to "Drum Rack"
-            }
-
-            multiSampleMappings.isNotEmpty() -> {
-                var nextSlot = 0
-                val mapped = multiSampleMappings
-                    .distinctBy { it.sampleFileName }
-                    .map { item ->
-                        if (item.row in 1..8 && item.col in 1..8) {
-                            item
-                        } else {
-                            val row = (nextSlot / 8) + 1
-                            val col = (nextSlot % 8) + 1
-                            nextSlot++
-                            item.copy(row = row.coerceAtMost(8), col = col)
-                        }
-                    }
-                    .take(64)
-                    .sortedWith(compareBy({ it.row }, { it.col }))
-                mapped to "MultiSamplePart (Live 9 Sampler)"
-            }
-
+        val (rawSelected, source) = when {
+            drumRackMappings.isNotEmpty() -> drumRackMappings to "Drum Rack"
+            multiSampleMappings.isNotEmpty() -> multiSampleMappings to "MultiSamplePart (Live 9 Sampler)"
             else -> emptyList<DrumPadMapping>() to "None found"
         }
 
+        val laidOut = applyLayout(rawSelected, layout)
+
         val keySoundText = buildString {
-            selected.forEach { appendLine(it.toKeySoundLine()) }
+            laidOut.forEach { appendLine(it.toKeySoundLine()) }
         }.trimEnd()
 
         return AlsImportResult(
-            mappings = selected,
+            mappings = laidOut,
             keySoundText = keySoundText,
             missingNoteCount = missingNoteCount,
-            detectedSource = source
+            detectedSource = source,
+            layoutUsed = layout
         )
+    }
+
+    /**
+     * Re-assigns (row, col) coordinates using the chosen [MappingLayout].
+     */
+    private fun applyLayout(
+        items: List<DrumPadMapping>,
+        layout: MappingLayout
+    ): List<DrumPadMapping> {
+        if (items.isEmpty()) return emptyList()
+        val unique = items.distinctBy { it.sampleFileName }
+
+        return when (layout) {
+            MappingLayout.FILENAME_ORDER -> {
+                unique
+                    .sortedWith(
+                        compareBy<DrumPadMapping> { extractNumericPrefix(it.sampleFileName) }
+                            .thenBy { it.sampleFileName.lowercase() }
+                    )
+                    .take(64)
+                    .mapIndexed { index, item ->
+                        item.copy(row = (index / 8) + 1, col = (index % 8) + 1)
+                    }
+            }
+
+            MappingLayout.ROW_BY_ROW_MIDI_NOTE -> {
+                unique
+                    .sortedWith(
+                        compareBy<DrumPadMapping> { if (it.midiNote in 0..127) it.midiNote else Int.MAX_VALUE }
+                            .thenBy { extractNumericPrefix(it.sampleFileName) }
+                    )
+                    .take(64)
+                    .mapIndexed { index, item ->
+                        item.copy(row = (index / 8) + 1, col = (index % 8) + 1)
+                    }
+            }
+
+            MappingLayout.SPLIT_4X8_DRUM_RACK -> {
+                val withCoords = mutableListOf<DrumPadMapping>()
+                val unmapped = mutableListOf<DrumPadMapping>()
+
+                for (item in unique) {
+                    val coords = midiNoteToLaunchpadCoords(item.midiNote)
+                    if (coords != null) {
+                        withCoords.add(item.copy(row = coords.first, col = coords.second))
+                    } else {
+                        unmapped.add(item)
+                    }
+                }
+
+                // Fill any remaining unmapped items into open grid slots row-by-row
+                val occupied = withCoords.map { it.row to it.col }.toMutableSet()
+                var nextSlot = 0
+                for (item in unmapped) {
+                    while (nextSlot < 64) {
+                        val r = (nextSlot / 8) + 1
+                        val c = (nextSlot % 8) + 1
+                        nextSlot++
+                        if (occupied.add(r to c)) {
+                            withCoords.add(item.copy(row = r, col = c))
+                            break
+                        }
+                    }
+                }
+
+                withCoords
+                    .associateBy { it.row to it.col }
+                    .values
+                    .sortedWith(compareBy({ it.row }, { it.col }))
+            }
+        }
+    }
+
+    private fun extractNumericPrefix(fileName: String): Int {
+        return leadingDigitsRegex.find(fileName)?.value?.toIntOrNull() ?: Int.MAX_VALUE
     }
 
     fun midiNoteToLaunchpadCoords(midiNote: Int): Pair<Int, Int>? {
