@@ -592,6 +592,8 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 				val packDir = java.io.File(importDir(context), "als_pack_${System.currentTimeMillis()}")
 				packDir.mkdirs()
 				java.io.File(packDir, "keySound").writeText(parsed.keySoundText)
+				pendingAlsResult = parsed
+				targetUniPackDir = packDir
 				setStatus("Copying ${parsed.mappings.size} sample(s)...")
 				val relink = kotlinx.coroutines.runBlocking {
 					com.bobbypfreely.lpbf.import.AbletonSampleRelinker.relinkAndCopySamples(
