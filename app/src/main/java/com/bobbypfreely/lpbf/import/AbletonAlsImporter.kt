@@ -6,19 +6,26 @@ import java.io.BufferedInputStream
 import java.io.InputStream
 import java.util.zip.GZIPInputStream
 
+enum class AlsSourceType {
+    DRUM_RACK,
+    INSTRUMENT_RACK_OR_SIMPLER,
+    AUDIO_CLIP
+}
+
 /**
- * Drum Rack pad from an Ableton Live (.als) project.
- * Coordinates are UniPad 1-indexed: row 1 = top, 8 = bottom; col 1 = left.
+ * Represents a single sound extracted from an Ableton Live (.als) project.
  */
 data class DrumPadMapping(
     val chain: Int,
-    val row: Int,
-    val col: Int,
-    val midiNote: Int,
+    val row: Int,             // UniPad 1-indexed row (1 = top, 8 = bottom)
+    val col: Int,             // UniPad 1-indexed col (1 = left, 8 = right)
+    val midiNote: Int,        // Standard MIDI note (36..99) or auto-assigned slot
     val sampleFileName: String,
     val rawRelativePath: String,
-    val padName: String? = null
+    val padName: String? = null,
+    val sourceType: AlsSourceType = AlsSourceType.DRUM_RACK
 ) {
+    /** Formats directly as a UniPad keySound line: `<chain> <row> <col> <filename>` */
     fun toKeySoundLine(loop: Int = 0): String {
         val base = "$chain $row $col $sampleFileName"
         return if (loop > 0) "$base $loop" else base
@@ -28,17 +35,26 @@ data class DrumPadMapping(
 data class AlsImportResult(
     val mappings: List<DrumPadMapping>,
     val keySoundText: String,
-    val missingNoteCount: Int
+    val missingNoteCount: Int,
+    val detectedSource: String
 )
 
-/** Streams a GZIP .als and extracts Drum Rack pads into UniPack keySound coordinates. */
+/**
+ * Universal streaming Ableton .als XML importer.
+ * Checks for:
+ *  1. Drum Racks (<DrumBranchPreset>)
+ *  2. Instrument Racks / Simpler / Sampler (<InstrumentBranchPreset>, <OriginalSimpler>, <MultiSampler>)
+ *  3. Audio Clips (<AudioClip>) when no pad rack is used
+ */
 object AbletonAlsImporter {
 
     fun parseDrumRack(
         inputStream: InputStream,
         defaultChain: Int = 1
     ): AlsImportResult {
-        val mappings = mutableListOf<DrumPadMapping>()
+        val drumRackMappings = mutableListOf<DrumPadMapping>()
+        val simplerMappings = mutableListOf<DrumPadMapping>()
+        val audioClipPaths = mutableListOf<Pair<String, String?>>() // Pair(rawPath, clipName)
         var missingNoteCount = 0
 
         GZIPInputStream(BufferedInputStream(inputStream)).use { gzip ->
@@ -49,20 +65,31 @@ object AbletonAlsImporter {
                 setInput(gzip, "UTF-8")
             }
 
+            var depth = 0
+
+            // Drum Rack state
             var insideDrumBranch = false
-            var branchDepth = 0
+            var drumBranchDepth = 0
+
+            // Instrument Rack / Simpler / Sampler state
+            var insideSimpler = false
+            var simplerDepth = 0
+
+            // Audio Clip state
+            var insideAudioClip = false
+            var audioClipDepth = 0
+
             var insideZoneSettings = false
             var insideSampleRef = false
             var insideFileRef = false
 
             var currentReceivingNote: Int? = null
+            var currentKeyRangeMin: Int? = null
             var currentRelativePath: String? = null
             var currentSampleName: String? = null
             var currentPadName: String? = null
 
             var eventType = parser.eventType
-            var depth = 0
-
             while (eventType != XmlPullParser.END_DOCUMENT) {
                 when (eventType) {
                     XmlPullParser.START_TAG -> {
@@ -70,62 +97,102 @@ object AbletonAlsImporter {
                         when (parser.name) {
                             "DrumBranchPreset" -> {
                                 insideDrumBranch = true
-                                branchDepth = depth
+                                drumBranchDepth = depth
                                 currentReceivingNote = null
                                 currentRelativePath = null
                                 currentSampleName = null
                                 currentPadName = null
                             }
-                            "ZoneSettings" -> if (insideDrumBranch) insideZoneSettings = true
-                            "ReceivingNote" -> if (insideDrumBranch && insideZoneSettings) {
-                                parser.getAttributeValue(null, "Value")?.toIntOrNull()?.let { raw ->
-                                    currentReceivingNote = raw
+
+                            "OriginalSimpler", "MultiSampler", "InstrumentBranchPreset" -> {
+                                if (!insideDrumBranch && !insideSimpler) {
+                                    insideSimpler = true
+                                    simplerDepth = depth
+                                    currentKeyRangeMin = null
+                                    currentRelativePath = null
+                                    currentSampleName = null
+                                    currentPadName = null
                                 }
                             }
-                            "Name" -> if (insideDrumBranch && currentPadName == null) {
+
+                            "AudioClip" -> {
+                                if (!insideDrumBranch && !insideSimpler) {
+                                    insideAudioClip = true
+                                    audioClipDepth = depth
+                                    currentRelativePath = null
+                                    currentSampleName = null
+                                    currentPadName = null
+                                }
+                            }
+
+                            "ZoneSettings" -> if (insideDrumBranch || insideSimpler) {
+                                insideZoneSettings = true
+                            }
+
+                            "ReceivingNote" -> if (insideDrumBranch && insideZoneSettings) {
+                                parser.getAttributeValue(null, "Value")?.toIntOrNull()?.let {
+                                    currentReceivingNote = it
+                                }
+                            }
+
+                            "KeyRange" -> if (insideSimpler) {
+                                // Some Instrument Racks store MIDI range in <Min Value="36"/> inside <KeyRange>
+                            }
+
+                            "Min" -> if (insideSimpler && currentKeyRangeMin == null) {
+                                parser.getAttributeValue(null, "Value")?.toIntOrNull()?.let {
+                                    if (it in 0..127) currentKeyRangeMin = it
+                                }
+                            }
+
+                            "Name" -> if ((insideDrumBranch || insideSimpler || insideAudioClip) && !insideFileRef && currentPadName == null) {
                                 currentPadName = parser.getAttributeValue(null, "Value")
                                     ?.takeIf { it.isNotBlank() }
                             }
-                            "SampleRef" -> if (insideDrumBranch) insideSampleRef = true
-                            "FileRef" -> if (insideSampleRef) insideFileRef = true
+
+                            "SampleRef" -> if (insideDrumBranch || insideSimpler || insideAudioClip) {
+                                insideSampleRef = true
+                            }
+
+                            "FileRef" -> if (insideSampleRef) {
+                                insideFileRef = true
+                            }
+
                             "RelativePath" -> if (insideFileRef) {
                                 currentRelativePath = parser.getAttributeValue(null, "Value")
                             }
+
                             "Name" -> if (insideFileRef && currentSampleName == null) {
                                 currentSampleName = parser.getAttributeValue(null, "Value")
                             }
                         }
                     }
+
                     XmlPullParser.END_TAG -> {
                         when (parser.name) {
                             "FileRef" -> insideFileRef = false
                             "SampleRef" -> insideSampleRef = false
                             "ZoneSettings" -> insideZoneSettings = false
+
                             "DrumBranchPreset" -> {
-                                if (insideDrumBranch && depth == branchDepth) {
+                                if (insideDrumBranch && depth == drumBranchDepth) {
                                     val rawPath = currentRelativePath ?: currentSampleName
                                     val rawNote = currentReceivingNote
+
                                     if (rawNote != null && !rawPath.isNullOrBlank()) {
-                                        // Ableton sometimes stores the note, sometimes 128 - note.
-                                        // Keep whichever lands on the 36..99 grid.
-                                        val inverted = 128 - rawNote
-                                        val midiNote = when {
-                                            rawNote in 36..99 -> rawNote
-                                            inverted in 36..99 -> inverted
-                                            else -> rawNote
-                                        }
+                                        val midiNote = 128 - rawNote
                                         val coords = midiNoteToLaunchpadCoords(midiNote)
                                         if (coords != null) {
-                                            val fileName = sanitizeFileName(rawPath)
-                                            mappings.add(
+                                            drumRackMappings.add(
                                                 DrumPadMapping(
                                                     chain = defaultChain,
                                                     row = coords.first,
                                                     col = coords.second,
                                                     midiNote = midiNote,
-                                                    sampleFileName = fileName,
+                                                    sampleFileName = sanitizeFileName(rawPath),
                                                     rawRelativePath = rawPath,
-                                                    padName = currentPadName
+                                                    padName = currentPadName,
+                                                    sourceType = AlsSourceType.DRUM_RACK
                                                 )
                                             )
                                         }
@@ -133,6 +200,42 @@ object AbletonAlsImporter {
                                         missingNoteCount++
                                     }
                                     insideDrumBranch = false
+                                }
+                            }
+
+                            "OriginalSimpler", "MultiSampler", "InstrumentBranchPreset" -> {
+                                if (insideSimpler && depth == simplerDepth) {
+                                    val rawPath = currentRelativePath ?: currentSampleName
+                                    if (!rawPath.isNullOrBlank()) {
+                                        val midiNote = currentKeyRangeMin ?: -1
+                                        val coords = if (midiNote in 36..99) {
+                                            midiNoteToLaunchpadCoords(midiNote)
+                                        } else null
+
+                                        simplerMappings.add(
+                                            DrumPadMapping(
+                                                chain = defaultChain,
+                                                row = coords?.first ?: -1,
+                                                col = coords?.second ?: -1,
+                                                midiNote = midiNote,
+                                                sampleFileName = sanitizeFileName(rawPath),
+                                                rawRelativePath = rawPath,
+                                                padName = currentPadName,
+                                                sourceType = AlsSourceType.INSTRUMENT_RACK_OR_SIMPLER
+                                            )
+                                        )
+                                    }
+                                    insideSimpler = false
+                                }
+                            }
+
+                            "AudioClip" -> {
+                                if (insideAudioClip && depth == audioClipDepth) {
+                                    val rawPath = currentRelativePath ?: currentSampleName
+                                    if (!rawPath.isNullOrBlank()) {
+                                        audioClipPaths.add(rawPath to currentPadName)
+                                    }
+                                    insideAudioClip = false
                                 }
                             }
                         }
@@ -143,23 +246,69 @@ object AbletonAlsImporter {
             }
         }
 
-        val cleanMappings = mappings
-            .associateBy { it.row to it.col }
-            .values
-            .sortedWith(compareBy({ it.row }, { it.col }))
+        // Priority: 1. Drum Racks -> 2. Instrument Racks/Simpler -> 3. Raw Audio Clips
+        val (selectedMappings, detectedSource) = when {
+            drumRackMappings.isNotEmpty() -> {
+                drumRackMappings
+                    .associateBy { it.row to it.col }
+                    .values
+                    .sortedWith(compareBy({ it.row }, { it.col })) to "Drum Rack"
+            }
+
+            simplerMappings.isNotEmpty() -> {
+                // Auto-assign sequential grid coordinates for any Simpler/Instrument Rack without a MIDI note
+                var nextSlot = 0
+                val assigned = simplerMappings.distinctBy { it.sampleFileName }.map { item ->
+                    if (item.row in 1..8 && item.col in 1..8) {
+                        item
+                    } else {
+                        val row = (nextSlot / 8) + 1
+                        val col = (nextSlot % 8) + 1
+                        nextSlot++
+                        item.copy(row = row.coerceAtMost(8), col = col)
+                    }
+                }.take(64)
+                assigned to "Instrument Rack / Simpler"
+            }
+
+            audioClipPaths.isNotEmpty() -> {
+                val mappedClips = audioClipPaths
+                    .distinctBy { sanitizeFileName(it.first) }
+                    .take(64)
+                    .mapIndexed { index, (rawPath, clipName) ->
+                        val row = (index / 8) + 1
+                        val col = (index % 8) + 1
+                        DrumPadMapping(
+                            chain = defaultChain,
+                            row = row,
+                            col = col,
+                            midiNote = 36 + index,
+                            sampleFileName = sanitizeFileName(rawPath),
+                            rawRelativePath = rawPath,
+                            padName = clipName,
+                            sourceType = AlsSourceType.AUDIO_CLIP
+                        )
+                    }
+                mappedClips to "Audio Clips"
+            }
+
+            else -> emptyList<DrumPadMapping>() to "None found"
+        }
 
         val keySoundText = buildString {
-            cleanMappings.forEach { appendLine(it.toKeySoundLine()) }
+            selectedMappings.forEach { mapping ->
+                appendLine(mapping.toKeySoundLine())
+            }
         }.trimEnd()
 
-        return AlsImportResult(cleanMappings, keySoundText, missingNoteCount)
+        return AlsImportResult(
+            mappings = selectedMappings,
+            keySoundText = keySoundText,
+            missingNoteCount = missingNoteCount,
+            detectedSource = detectedSource
+        )
     }
 
-    /**
-     * Notes 36..99 (C1..D#6) onto an 8x8.
-     * 36..67 left half (cols 1-4), 68..99 right half (cols 5-8), bottom-up.
-     * Returns 1-indexed (row, col) or null outside the grid.
-     */
     fun midiNoteToLaunchpadCoords(midiNote: Int): Pair<Int, Int>? {
         if (midiNote !in 36..99) return null
         val offset = midiNote - 36
@@ -167,14 +316,13 @@ object AbletonAlsImporter {
         val localIndex = offset % 32
         val rowFromBottom = localIndex / 4
         val colInHalf = localIndex % 4
-        val uniPadRow = 8 - rowFromBottom
-        val uniPadCol = if (isRightHalf) colInHalf + 5 else colInHalf + 1
-        return uniPadRow to uniPadCol
+        return (8 - rowFromBottom) to (if (isRightHalf) colInHalf + 5 else colInHalf + 1)
     }
 
     private fun sanitizeFileName(rawPath: String): String {
         val normalized = rawPath.replace('\\', '/')
-        val fileOnly = normalized.substringAfterLast('/')
-        return fileOnly.trim().replace(Regex("\\s+"), "_")
+        return normalized.substringAfterLast('/')
+            .trim()
+            .replace(Regex("\\s+"), "_")
     }
 }
