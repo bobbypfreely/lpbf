@@ -31,6 +31,16 @@ enum class MappingLayout {
     SPLIT_4X8_DRUM_RACK
 }
 
+data class PadLaunchEvent(
+    val midiNote: Int,
+    val timeBeats: Double,
+    val durationBeats: Double = 0.25,
+    val velocity: Int = 100,
+    val row: Int = -1,
+    val col: Int = -1,
+    val sampleFileName: String = ""
+)
+
 data class DrumPadMapping(
     val chain: Int,
     val row: Int,             // UniPad 1-indexed row (1 = top, 8 = bottom)
@@ -63,6 +73,76 @@ data class AlsImportResult(
     val detectedVersion: AbletonVersion = AbletonVersion.UNKNOWN,
     val creatorString: String = ""
 )
+
+object AlsTimelineParser {
+    fun parseTimeline(
+        xmlBytes: ByteArray,
+        mappings: List<DrumPadMapping>
+    ): List<PadLaunchEvent> {
+        val events = mutableListOf<PadLaunchEvent>()
+        val parser = AbletonAlsImporter.newParser(xmlBytes)
+
+        var inMidiClip = false
+        var clipStartTime = 0.0
+        var inKeyTracks = false
+        var currentMidiKey = -1
+
+        var eventType = parser.eventType
+        while (eventType != XmlPullParser.END_DOCUMENT) {
+            when (eventType) {
+                XmlPullParser.START_TAG -> {
+                    when (parser.name) {
+                        "MidiClip" -> {
+                            inMidiClip = true
+                            clipStartTime = parser.getAttributeValue(null, "Time")
+                                ?.toDoubleOrNull() ?: 0.0
+                        }
+                        "KeyTracks" -> if (inMidiClip) inKeyTracks = true
+                        "MidiKey" -> if (inKeyTracks) {
+                            currentMidiKey = parser.getAttributeValue(null, "Value")
+                                ?.toIntOrNull() ?: -1
+                        }
+                        "MidiNoteEvent" -> if (inKeyTracks && currentMidiKey in 0..127) {
+                            val relTime = parser.getAttributeValue(null, "Time")
+                                ?.toDoubleOrNull() ?: 0.0
+                            val duration = parser.getAttributeValue(null, "Duration")
+                                ?.toDoubleOrNull() ?: 0.25
+                            val velocity = parser.getAttributeValue(null, "Velocity")
+                                ?.toFloatOrNull()?.toInt() ?: 100
+                            val isEnabled = parser.getAttributeValue(null, "IsEnabled")
+                                ?.toBooleanStrictOrNull() ?: true
+                            if (isEnabled) {
+                                events.add(
+                                    PadLaunchEvent(
+                                        midiNote = currentMidiKey,
+                                        timeBeats = clipStartTime + relTime,
+                                        durationBeats = duration,
+                                        velocity = velocity
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+                XmlPullParser.END_TAG -> {
+                    when (parser.name) {
+                        "MidiKey" -> currentMidiKey = -1
+                        "KeyTracks" -> inKeyTracks = false
+                        "MidiClip" -> {
+                            inMidiClip = false
+                            inKeyTracks = false
+                            currentMidiKey = -1
+                            clipStartTime = 0.0
+                        }
+                    }
+                }
+            }
+            eventType = parser.next()
+        }
+
+        return events.sortedWith(compareBy({ it.timeBeats }, { it.midiNote }))
+    }
+}
 
 object AbletonAlsImporter {
 
