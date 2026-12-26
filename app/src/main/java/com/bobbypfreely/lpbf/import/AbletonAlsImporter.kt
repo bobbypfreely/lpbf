@@ -24,8 +24,23 @@ enum class AbletonVersion(val label: String) {
  * Controls how extracted Ableton samples are laid out on the 8x8 UniPad grid (rows 1..8, cols 1..8).
  */
 enum class MappingLayout {
+    /**
+     * Natural numeric filename sort (000.wav -> 001.wav -> ...),
+     * starting bottom-left (8,1) across to (8,8), then moving up row by row to (1,8).
+     */
     FILENAME_ORDER,
+
+    /**
+     * Ascending MIDI note order (RootKey / KeyRange Min / ReceivingNote),
+     * starting bottom-left (8,1) across to (8,8), then moving up row by row to (1,8).
+     */
     ROW_BY_ROW_MIDI_NOTE,
+
+    /**
+     * Standard Launchpad User 1 / Drum Rack split-half layout:
+     * Notes 36..67 -> Left 4x8 half (cols 1..4, bottom row 8 up to top row 1)
+     * Notes 68..99 -> Right 4x8 half (cols 5..8, bottom row 8 up to top row 1)
+     */
     SPLIT_4X8_DRUM_RACK
 }
 
@@ -170,7 +185,8 @@ object AbletonAlsImporter {
                     )
                     .take(64)
                     .mapIndexed { index, item ->
-                        item.copy(row = (index / 8) + 1, col = (index % 8) + 1)
+                        // Bottom-left (8,1) across to (8,8), then up row by row to (1,8)
+                        item.copy(row = 8 - (index / 8), col = (index % 8) + 1)
                     }
             }
 
@@ -182,7 +198,8 @@ object AbletonAlsImporter {
                     )
                     .take(64)
                     .mapIndexed { index, item ->
-                        item.copy(row = (index / 8) + 1, col = (index % 8) + 1)
+                        // Bottom-left (8,1) across to (8,8), then up row by row to (1,8)
+                        item.copy(row = 8 - (index / 8), col = (index % 8) + 1)
                     }
             }
 
@@ -199,11 +216,12 @@ object AbletonAlsImporter {
                     }
                 }
 
+                // Fill any remaining unmapped items bottom-left (8,1) up to (1,8)
                 val occupied = withCoords.map { it.row to it.col }.toMutableSet()
                 var nextSlot = 0
                 for (item in unmapped) {
                     while (nextSlot < 64) {
-                        val r = (nextSlot / 8) + 1
+                        val r = 8 - (nextSlot / 8)
                         val c = (nextSlot % 8) + 1
                         nextSlot++
                         if (occupied.add(r to c)) {
@@ -216,7 +234,7 @@ object AbletonAlsImporter {
                 withCoords
                     .associateBy { it.row to it.col }
                     .values
-                    .sortedWith(compareBy({ it.row }, { it.col }))
+                    .sortedWith(compareBy({ -it.row }, { it.col }))
             }
         }
     }
