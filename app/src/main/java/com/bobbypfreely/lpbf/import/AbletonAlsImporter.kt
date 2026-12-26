@@ -11,6 +11,14 @@ enum class AlsSourceType {
     MULTI_SAMPLE_PART
 }
 
+enum class AbletonVersion(val label: String) {
+    LIVE_9("Ableton Live 9"),
+    LIVE_10("Ableton Live 10"),
+    LIVE_11("Ableton Live 11"),
+    LIVE_12("Ableton Live 12"),
+    UNKNOWN("Unknown Ableton Version")
+}
+
 /**
  * Controls how extracted Ableton samples are laid out on the 8x8 UniPad grid (rows 1..8, cols 1..8).
  */
@@ -56,7 +64,9 @@ data class AlsImportResult(
     val keySoundText: String,
     val missingNoteCount: Int,
     val detectedSource: String,
-    val layoutUsed: MappingLayout
+    val layoutUsed: MappingLayout,
+    val detectedVersion: AbletonVersion = AbletonVersion.UNKNOWN,
+    val creatorString: String = ""
 )
 
 object AbletonAlsImporter {
@@ -73,6 +83,9 @@ object AbletonAlsImporter {
         val multiSampleMappings = mutableListOf<DrumPadMapping>()
         var missingNoteCount = 0
 
+        var detectedVersion = AbletonVersion.UNKNOWN
+        var creatorString = ""
+
         GZIPInputStream(BufferedInputStream(inputStream)).use { gzip ->
             val factory = XmlPullParserFactory.newInstance().apply {
                 isNamespaceAware = false
@@ -87,7 +100,7 @@ object AbletonAlsImporter {
             var insideDrumBranch = false
             var drumBranchDepth = 0
 
-            // MultiSamplePart state (used by Live 9 Sampler / Launchpad covers)
+            // MultiSamplePart state (Live 9/10/11/12 Sampler & Simpler)
             var insideMultiSample = false
             var multiSampleDepth = 0
 
@@ -100,6 +113,7 @@ object AbletonAlsImporter {
             var currentKeyMin: Int? = null
             var currentRootKey: Int? = null
             var currentRelativePath: String? = null
+            var currentAbsolutePath: String? = null
             var currentFileName: String? = null
             var currentPartName: String? = null
 
@@ -109,11 +123,20 @@ object AbletonAlsImporter {
                     XmlPullParser.START_TAG -> {
                         depth++
                         when (parser.name) {
+                            "Ableton" -> {
+                                val major = parser.getAttributeValue(null, "MajorVersion").orEmpty()
+                                val minor = parser.getAttributeValue(null, "MinorVersion").orEmpty()
+                                val creator = parser.getAttributeValue(null, "Creator").orEmpty()
+                                creatorString = creator
+                                detectedVersion = detectAbletonVersion(major, minor, creator)
+                            }
+
                             "DrumBranchPreset" -> {
                                 insideDrumBranch = true
                                 drumBranchDepth = depth
                                 currentReceivingNote = null
                                 currentRelativePath = null
+                                currentAbsolutePath = null
                                 currentFileName = null
                                 currentPartName = null
                             }
@@ -124,6 +147,7 @@ object AbletonAlsImporter {
                                 currentKeyMin = null
                                 currentRootKey = null
                                 currentRelativePath = null
+                                currentAbsolutePath = null
                                 currentFileName = null
                                 currentPartName = null
                             }
@@ -152,7 +176,18 @@ object AbletonAlsImporter {
                             }
 
                             "RelativePath" -> if (insideFileRef) {
-                                currentRelativePath = parser.getAttributeValue(null, "Value")
+                                val v = parser.getAttributeValue(null, "Value")
+                                if (!v.isNullOrBlank()) {
+                                    currentRelativePath = v
+                                }
+                            }
+
+                            // Live 10/11/12 often stores full path under "Path" when RelativePath is empty
+                            "Path" -> if (insideFileRef && currentAbsolutePath == null) {
+                                val v = parser.getAttributeValue(null, "Value")
+                                if (!v.isNullOrBlank()) {
+                                    currentAbsolutePath = v
+                                }
                             }
 
                             "Name" -> {
@@ -177,7 +212,13 @@ object AbletonAlsImporter {
 
                             "DrumBranchPreset" -> {
                                 if (insideDrumBranch && depth == drumBranchDepth) {
-                                    val rawPath = currentRelativePath ?: currentFileName
+                                    val rawPath = pickBestSamplePath(
+                                        relativePath = currentRelativePath,
+                                        absolutePath = currentAbsolutePath,
+                                        fileName = currentFileName,
+                                        partName = currentPartName,
+                                        version = detectedVersion
+                                    )
                                     val rawNote = currentReceivingNote
                                     if (rawNote != null && !rawPath.isNullOrBlank()) {
                                         drumRackMappings.add(
@@ -185,7 +226,7 @@ object AbletonAlsImporter {
                                                 chain = defaultChain,
                                                 row = -1,
                                                 col = -1,
-                                                midiNote = 128 - rawNote,
+                                                midiNote = normalizeReceivingNote(rawNote, detectedVersion),
                                                 sampleFileName = sanitizeFileName(rawPath),
                                                 rawRelativePath = rawPath,
                                                 padName = currentPartName,
@@ -201,11 +242,13 @@ object AbletonAlsImporter {
 
                             "MultiSamplePart" -> {
                                 if (insideMultiSample && depth == multiSampleDepth) {
-                                    val rawPath = currentRelativePath
-                                        ?.takeIf { it.isNotBlank() }
-                                        ?: currentFileName?.takeIf { it.isNotBlank() }
-                                        ?: currentPartName?.takeIf { audioRegex.matches(it) }
-
+                                    val rawPath = pickBestSamplePath(
+                                        relativePath = currentRelativePath,
+                                        absolutePath = currentAbsolutePath,
+                                        fileName = currentFileName,
+                                        partName = currentPartName,
+                                        version = detectedVersion
+                                    )
                                     val midiNote = currentKeyMin ?: currentRootKey
 
                                     if (!rawPath.isNullOrBlank()) {
@@ -234,9 +277,9 @@ object AbletonAlsImporter {
         }
 
         val (rawSelected, source) = when {
-            drumRackMappings.isNotEmpty() -> drumRackMappings to "Drum Rack"
-            multiSampleMappings.isNotEmpty() -> multiSampleMappings to "MultiSamplePart (Live 9 Sampler)"
-            else -> emptyList<DrumPadMapping>() to "None found"
+            drumRackMappings.isNotEmpty() -> drumRackMappings to "Drum Rack (${detectedVersion.label})"
+            multiSampleMappings.isNotEmpty() -> multiSampleMappings to "MultiSamplePart (${detectedVersion.label})"
+            else -> emptyList<DrumPadMapping>() to "None found (${detectedVersion.label})"
         }
 
         val laidOut = applyLayout(rawSelected, layout)
@@ -250,8 +293,58 @@ object AbletonAlsImporter {
             keySoundText = keySoundText,
             missingNoteCount = missingNoteCount,
             detectedSource = source,
-            layoutUsed = layout
+            layoutUsed = layout,
+            detectedVersion = detectedVersion,
+            creatorString = creatorString
         )
+    }
+
+    private fun detectAbletonVersion(major: String, minor: String, creator: String): AbletonVersion {
+        val c = creator.lowercase()
+        return when {
+            c.contains("live 12") || minor.startsWith("12.") -> AbletonVersion.LIVE_12
+            c.contains("live 11") || minor.startsWith("11.") -> AbletonVersion.LIVE_11
+            c.contains("live 10") || minor.startsWith("10.") -> AbletonVersion.LIVE_10
+            c.contains("live 9") || minor.startsWith("9.") || major == "4" -> AbletonVersion.LIVE_9
+            else -> AbletonVersion.UNKNOWN
+        }
+    }
+
+    private fun pickBestSamplePath(
+        relativePath: String?,
+        absolutePath: String?,
+        fileName: String?,
+        partName: String?,
+        version: AbletonVersion
+    ): String? {
+        return when (version) {
+            AbletonVersion.LIVE_9 -> {
+                relativePath?.takeIf { it.isNotBlank() }
+                    ?: fileName?.takeIf { it.isNotBlank() }
+                    ?: absolutePath?.takeIf { it.isNotBlank() }
+                    ?: partName?.takeIf { audioRegex.matches(it) }
+            }
+            AbletonVersion.LIVE_10,
+            AbletonVersion.LIVE_11,
+            AbletonVersion.LIVE_12,
+            AbletonVersion.UNKNOWN -> {
+                relativePath?.takeIf { it.isNotBlank() }
+                    ?: absolutePath?.takeIf { it.isNotBlank() }
+                    ?: fileName?.takeIf { it.isNotBlank() }
+                    ?: partName?.takeIf { audioRegex.matches(it) }
+            }
+        }
+    }
+
+    private fun normalizeReceivingNote(rawNote: Int, version: AbletonVersion): Int {
+        // Ableton stores Drum Rack ReceivingNote inverted as (128 - midiNote) across Live 9-12
+        return when (version) {
+            AbletonVersion.LIVE_9,
+            AbletonVersion.LIVE_10,
+            AbletonVersion.LIVE_11,
+            AbletonVersion.LIVE_12,
+            AbletonVersion.UNKNOWN -> 128 - rawNote
+        }
     }
 
     /**
