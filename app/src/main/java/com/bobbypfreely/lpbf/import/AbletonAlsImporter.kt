@@ -24,23 +24,10 @@ enum class AbletonVersion(val label: String) {
  * Controls how extracted Ableton samples are laid out on the 8x8 UniPad grid (rows 1..8, cols 1..8).
  */
 enum class MappingLayout {
-    /**
-     * Natural numeric filename sort (000.wav -> 001.wav -> ...),
-     * starting bottom-left (8,1) across to (8,8), then moving up row by row to (1,8).
-     */
+    /** Orders pads chronologically by the first time their MIDI note fires in the song. */
+    FIRST_PLAYED_ORDER,
     FILENAME_ORDER,
-
-    /**
-     * Ascending MIDI note order (RootKey / KeyRange Min / ReceivingNote),
-     * starting bottom-left (8,1) across to (8,8), then moving up row by row to (1,8).
-     */
     ROW_BY_ROW_MIDI_NOTE,
-
-    /**
-     * Standard Launchpad User 1 / Drum Rack split-half layout:
-     * Notes 36..67 -> Left 4x8 half (cols 1..4, bottom row 8 up to top row 1)
-     * Notes 68..99 -> Right 4x8 half (cols 5..8, bottom row 8 up to top row 1)
-     */
     SPLIT_4X8_DRUM_RACK
 }
 
@@ -68,6 +55,7 @@ data class AlsParseOutput(
 
 data class AlsImportResult(
     val mappings: List<DrumPadMapping>,
+    val timeline: List<PadLaunchEvent>,
     val keySoundText: String,
     val missingNoteCount: Int,
     val detectedSource: String,
@@ -84,7 +72,7 @@ object AbletonAlsImporter {
     fun parseDrumRack(
         inputStream: InputStream,
         defaultChain: Int = 1,
-        layout: MappingLayout = MappingLayout.FILENAME_ORDER
+        layout: MappingLayout = MappingLayout.FIRST_PLAYED_ORDER
     ): AlsImportResult {
         val xmlBytes = GZIPInputStream(BufferedInputStream(inputStream)).use { it.readBytes() }
 
@@ -107,7 +95,29 @@ object AbletonAlsImporter {
                 emptyList<DrumPadMapping>() to "None found (${detectedVersion.label})"
         }
 
-        val laidOut = applyLayout(rawSelected, layout)
+        // First pass: parse timeline so we know exact beat times and first-played order
+        val rawTimeline = AlsTimelineParser.parseTimeline(xmlBytes, rawSelected)
+
+        // Lay out pads using chosen layout (passing rawTimeline for FIRST_PLAYED_ORDER)
+        val laidOut = applyLayout(rawSelected, layout, rawTimeline)
+
+        // Second pass: attach final (row, col) and sampleFileName to every timeline event
+        val finalByNote = laidOut
+            .filter { it.midiNote in 0..127 }
+            .associateBy { it.midiNote }
+
+        val linkedTimeline = rawTimeline.map { event ->
+            val mapped = finalByNote[event.midiNote]
+            if (mapped != null) {
+                event.copy(
+                    row = mapped.row,
+                    col = mapped.col,
+                    sampleFileName = mapped.sampleFileName
+                )
+            } else {
+                event
+            }
+        }
 
         val keySoundText = buildString {
             laidOut.forEach { appendLine(it.toKeySoundLine()) }
@@ -115,6 +125,7 @@ object AbletonAlsImporter {
 
         return AlsImportResult(
             mappings = laidOut,
+            timeline = linkedTimeline,
             keySoundText = keySoundText,
             missingNoteCount = parsed.missingNoteCount,
             detectedSource = source,
@@ -171,12 +182,32 @@ object AbletonAlsImporter {
 
     private fun applyLayout(
         items: List<DrumPadMapping>,
-        layout: MappingLayout
+        layout: MappingLayout,
+        timeline: List<PadLaunchEvent>
     ): List<DrumPadMapping> {
         if (items.isEmpty()) return emptyList()
         val unique = items.distinctBy { it.sampleFileName }
 
         return when (layout) {
+            MappingLayout.FIRST_PLAYED_ORDER -> {
+                val firstSeenByNote = mutableMapOf<Int, Double>()
+                for (ev in timeline) {
+                    if (ev.midiNote in 0..127 && ev.midiNote !in firstSeenByNote) {
+                        firstSeenByNote[ev.midiNote] = ev.timeBeats
+                    }
+                }
+                unique
+                    .sortedWith(
+                        compareBy<DrumPadMapping> { firstSeenByNote[it.midiNote] ?: Double.MAX_VALUE }
+                            .thenBy { if (it.midiNote in 0..127) it.midiNote else Int.MAX_VALUE }
+                            .thenBy { extractNumericPrefix(it.sampleFileName) }
+                    )
+                    .take(64)
+                    .mapIndexed { index, item ->
+                        item.copy(row = (index / 8) + 1, col = (index % 8) + 1)
+                    }
+            }
+
             MappingLayout.FILENAME_ORDER -> {
                 unique
                     .sortedWith(
@@ -185,8 +216,7 @@ object AbletonAlsImporter {
                     )
                     .take(64)
                     .mapIndexed { index, item ->
-                        // Bottom-left (8,1) across to (8,8), then up row by row to (1,8)
-                        item.copy(row = 8 - (index / 8), col = (index % 8) + 1)
+                        item.copy(row = (index / 8) + 1, col = (index % 8) + 1)
                     }
             }
 
@@ -198,8 +228,7 @@ object AbletonAlsImporter {
                     )
                     .take(64)
                     .mapIndexed { index, item ->
-                        // Bottom-left (8,1) across to (8,8), then up row by row to (1,8)
-                        item.copy(row = 8 - (index / 8), col = (index % 8) + 1)
+                        item.copy(row = (index / 8) + 1, col = (index % 8) + 1)
                     }
             }
 
@@ -216,12 +245,11 @@ object AbletonAlsImporter {
                     }
                 }
 
-                // Fill any remaining unmapped items bottom-left (8,1) up to (1,8)
                 val occupied = withCoords.map { it.row to it.col }.toMutableSet()
                 var nextSlot = 0
                 for (item in unmapped) {
                     while (nextSlot < 64) {
-                        val r = 8 - (nextSlot / 8)
+                        val r = (nextSlot / 8) + 1
                         val c = (nextSlot % 8) + 1
                         nextSlot++
                         if (occupied.add(r to c)) {
@@ -234,7 +262,7 @@ object AbletonAlsImporter {
                 withCoords
                     .associateBy { it.row to it.col }
                     .values
-                    .sortedWith(compareBy({ -it.row }, { it.col }))
+                    .sortedWith(compareBy({ it.row }, { it.col }))
             }
         }
     }
