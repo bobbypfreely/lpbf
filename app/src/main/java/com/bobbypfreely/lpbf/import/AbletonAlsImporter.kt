@@ -41,6 +41,16 @@ data class PadLaunchEvent(
     val sampleFileName: String = ""
 )
 
+data class LightshowEvent(
+    val trackName: String,
+    val midiNote: Int,
+    val timeBeats: Double,
+    val durationBeats: Double,
+    val velocity: Int,   // In Launchpad lightshows, velocity (0..127) maps directly to LED color
+    val row: Int = -1,
+    val col: Int = -1
+)
+
 data class DrumPadMapping(
     val chain: Int,
     val row: Int,             // UniPad 1-indexed row (1 = top, 8 = bottom)
@@ -66,23 +76,34 @@ data class AlsParseOutput(
 data class AlsImportResult(
     val mappings: List<DrumPadMapping>,
     val timeline: List<PadLaunchEvent>,
+    val lightshowEvents: List<LightshowEvent> = emptyList(),
     val keySoundText: String,
     val missingNoteCount: Int,
     val detectedSource: String,
     val layoutUsed: MappingLayout,
     val detectedVersion: AbletonVersion = AbletonVersion.UNKNOWN,
-    val creatorString: String = ""
+    val creatorString: String = "",
+    val stoppedAtSample: String? = null
 )
 
 object AlsTimelineParser {
+
+    private val lightshowTrackHints = listOf("light", "led", "color", "colour", "lp", "launchpad", "visual", "fx")
+
     fun parseTimeline(
         xmlBytes: ByteArray,
         mappings: List<DrumPadMapping>
     ): List<PadLaunchEvent> {
-        val events = mutableListOf<PadLaunchEvent>()
+        val midiEvents = mutableListOf<PadLaunchEvent>()
+        val audioEvents = mutableListOf<PadLaunchEvent>()
+        val noteByFileName = mappings
+            .filter { it.midiNote in 0..127 }
+            .associate { it.sampleFileName.lowercase() to it.midiNote }
+
         val parser = AbletonAlsImporter.newParser(xmlBytes)
 
         var inMidiClip = false
+        var inAudioClip = false
         var clipStartTime = 0.0
         var inKeyTracks = false
         var currentMidiKey = -1
@@ -94,6 +115,11 @@ object AlsTimelineParser {
                     when (parser.name) {
                         "MidiClip" -> {
                             inMidiClip = true
+                            clipStartTime = parser.getAttributeValue(null, "Time")
+                                ?.toDoubleOrNull() ?: 0.0
+                        }
+                        "AudioClip" -> {
+                            inAudioClip = true
                             clipStartTime = parser.getAttributeValue(null, "Time")
                                 ?.toDoubleOrNull() ?: 0.0
                         }
@@ -112,7 +138,7 @@ object AlsTimelineParser {
                             val isEnabled = parser.getAttributeValue(null, "IsEnabled")
                                 ?.toBooleanStrictOrNull() ?: true
                             if (isEnabled) {
-                                events.add(
+                                midiEvents.add(
                                     PadLaunchEvent(
                                         midiNote = currentMidiKey,
                                         timeBeats = clipStartTime + relTime,
@@ -120,6 +146,22 @@ object AlsTimelineParser {
                                         velocity = velocity
                                     )
                                 )
+                            }
+                        }
+                        "Name" -> if (inAudioClip) {
+                            val rawVal = parser.getAttributeValue(null, "Value").orEmpty()
+                            if (AbletonAlsImporter.audioRegex.matches(rawVal)) {
+                                val cleanName = AbletonAlsImporter.sanitizeFileName(rawVal)
+                                val mappedNote = noteByFileName[cleanName.lowercase()] ?: -1
+                                if (mappedNote in 0..127) {
+                                    audioEvents.add(
+                                        PadLaunchEvent(
+                                            midiNote = mappedNote,
+                                            timeBeats = clipStartTime,
+                                            sampleFileName = cleanName
+                                        )
+                                    )
+                                }
                             }
                         }
                     }
@@ -134,13 +176,123 @@ object AlsTimelineParser {
                             currentMidiKey = -1
                             clipStartTime = 0.0
                         }
+                        "AudioClip" -> {
+                            inAudioClip = false
+                            clipStartTime = 0.0
+                        }
                     }
                 }
             }
             eventType = parser.next()
         }
 
-        return events.sortedWith(compareBy({ it.timeBeats }, { it.midiNote }))
+        val chosen = if (midiEvents.isNotEmpty()) midiEvents else audioEvents
+        return chosen.sortedWith(compareBy({ it.timeBeats }, { it.midiNote }))
+    }
+
+    /**
+     * Extracts MIDI note events from every MidiTrack in the project for Launchpad lightshow import.
+     * Prioritizes tracks whose EffectiveName / UserName looks like a lightshow/LED track,
+     * and falls back to all MidiTracks if none match the naming hints.
+     */
+    fun parseLightshowEvents(xmlBytes: ByteArray): List<LightshowEvent> {
+        val allEvents = mutableListOf<LightshowEvent>()
+        val parser = AbletonAlsImporter.newParser(xmlBytes)
+
+        var inMidiTrack = false
+        var trackDepth = 0
+        var inTrackName = false
+        var currentTrackName = ""
+        var inMidiClip = false
+        var clipStartTime = 0.0
+        var inKeyTracks = false
+        var currentMidiKey = -1
+
+        var eventType = parser.eventType
+        while (eventType != XmlPullParser.END_DOCUMENT) {
+            when (eventType) {
+                XmlPullParser.START_TAG -> {
+                    when (parser.name) {
+                        "MidiTrack" -> {
+                            inMidiTrack = true
+                            trackDepth = parser.depth
+                            currentTrackName = ""
+                        }
+                        "Name" -> if (inMidiTrack && parser.depth == trackDepth + 1) {
+                            inTrackName = true
+                        }
+                        "EffectiveName", "UserName" -> if (inTrackName && currentTrackName.isBlank()) {
+                            val value = parser.getAttributeValue(null, "Value").orEmpty().trim()
+                            if (value.isNotEmpty()) currentTrackName = value
+                        }
+                        "MidiClip" -> if (inMidiTrack) {
+                            inMidiClip = true
+                            clipStartTime = parser.getAttributeValue(null, "Time")
+                                ?.toDoubleOrNull() ?: 0.0
+                        }
+                        "KeyTracks" -> if (inMidiClip) inKeyTracks = true
+                        "MidiKey" -> if (inKeyTracks) {
+                            currentMidiKey = parser.getAttributeValue(null, "Value")
+                                ?.toIntOrNull() ?: -1
+                        }
+                        "MidiNoteEvent" -> if (inMidiTrack && inKeyTracks && currentMidiKey in 0..127) {
+                            val relTime = parser.getAttributeValue(null, "Time")
+                                ?.toDoubleOrNull() ?: 0.0
+                            val duration = parser.getAttributeValue(null, "Duration")
+                                ?.toDoubleOrNull() ?: 0.25
+                            val velocity = parser.getAttributeValue(null, "Velocity")
+                                ?.toFloatOrNull()?.toInt() ?: 0
+                            val isEnabled = parser.getAttributeValue(null, "IsEnabled")
+                                ?.toBooleanStrictOrNull() ?: true
+                            if (isEnabled && velocity > 0) {
+                                val coords = AbletonAlsImporter.midiNoteToLaunchpadCoords(currentMidiKey)
+                                allEvents.add(
+                                    LightshowEvent(
+                                        trackName = currentTrackName.ifBlank { "MIDI Track" },
+                                        midiNote = currentMidiKey,
+                                        timeBeats = clipStartTime + relTime,
+                                        durationBeats = duration,
+                                        velocity = velocity,
+                                        row = coords?.first ?: -1,
+                                        col = coords?.second ?: -1
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+                XmlPullParser.END_TAG -> {
+                    when (parser.name) {
+                        "Name" -> if (inTrackName) inTrackName = false
+                        "MidiKey" -> currentMidiKey = -1
+                        "KeyTracks" -> inKeyTracks = false
+                        "MidiClip" -> {
+                            inMidiClip = false
+                            inKeyTracks = false
+                            currentMidiKey = -1
+                            clipStartTime = 0.0
+                        }
+                        "MidiTrack" -> if (inMidiTrack && parser.depth == trackDepth) {
+                            inMidiTrack = false
+                            inTrackName = false
+                            inMidiClip = false
+                            inKeyTracks = false
+                            currentTrackName = ""
+                            currentMidiKey = -1
+                        }
+                    }
+                }
+            }
+            eventType = parser.next()
+        }
+
+        val matchingLightTracks = allEvents.filter { ev ->
+            val lower = ev.trackName.lowercase()
+            lightshowTrackHints.any { hint -> lower.contains(hint) }
+        }
+
+        val chosen = if (matchingLightTracks.isNotEmpty()) matchingLightTracks else allEvents
+        return chosen.sortedWith(compareBy({ it.timeBeats }, { it.midiNote }))
     }
 }
 
@@ -175,13 +327,16 @@ object AbletonAlsImporter {
                 emptyList<DrumPadMapping>() to "None found (${detectedVersion.label})"
         }
 
-        // First pass: parse timeline so we know exact beat times and first-played order
+        // Step 1: Import all lightshow events onto their Launchpad coordinates first
+        val rawLightshow = AlsTimelineParser.parseLightshowEvents(xmlBytes)
+
+        // Step 2: Parse timeline (MIDI clips, with AudioClip fallback)
         val rawTimeline = AlsTimelineParser.parseTimeline(xmlBytes, rawSelected)
 
-        // Lay out pads using chosen layout (passing rawTimeline for FIRST_PLAYED_ORDER)
-        val laidOut = applyLayout(rawSelected, layout, rawTimeline)
+        // Step 3: Map audio up until the first missing lightshow pad (never shifting/reordering later notes)
+        val (laidOut, stoppedAtSample) = applyLayout(rawSelected, layout, rawTimeline, rawLightshow)
 
-        // Second pass: attach final (row, col) and sampleFileName to every timeline event
+        // Attach final (row, col) and sampleFileName to timeline events for the mapped pads
         val finalByNote = laidOut
             .filter { it.midiNote in 0..127 }
             .associateBy { it.midiNote }
@@ -206,12 +361,14 @@ object AbletonAlsImporter {
         return AlsImportResult(
             mappings = laidOut,
             timeline = linkedTimeline,
+            lightshowEvents = rawLightshow,
             keySoundText = keySoundText,
             missingNoteCount = parsed.missingNoteCount,
             detectedSource = source,
             layoutUsed = layout,
             detectedVersion = detectedVersion,
-            creatorString = creatorString
+            creatorString = creatorString,
+            stoppedAtSample = stoppedAtSample
         )
     }
 
@@ -263,86 +420,96 @@ object AbletonAlsImporter {
     private fun applyLayout(
         items: List<DrumPadMapping>,
         layout: MappingLayout,
-        timeline: List<PadLaunchEvent>
-    ): List<DrumPadMapping> {
-        if (items.isEmpty()) return emptyList()
+        timeline: List<PadLaunchEvent>,
+        lightshowEvents: List<LightshowEvent>
+    ): Pair<List<DrumPadMapping>, String?> {
+        if (items.isEmpty()) return emptyList<DrumPadMapping>() to null
         val unique = items.distinctBy { it.sampleFileName }
+
+        // Build set of notes that have a lightshow event, preserving exact pad coords
+        val lightshowNotes = lightshowEvents.map { it.midiNote }.toSet()
 
         return when (layout) {
             MappingLayout.FIRST_PLAYED_ORDER -> {
-                val firstSeenByNote = mutableMapOf<Int, Double>()
-                for (ev in timeline) {
-                    if (ev.midiNote in 0..127 && ev.midiNote !in firstSeenByNote) {
-                        firstSeenByNote[ev.midiNote] = ev.timeBeats
+                val ordered = unique.sortedWith(
+                    compareBy<DrumPadMapping> { if (it.midiNote in 0..127) it.midiNote else Int.MAX_VALUE }
+                        .thenBy { extractNumericPrefix(it.sampleFileName) }
+                )
+
+                val mapped = mutableListOf<DrumPadMapping>()
+                var stoppedAt: String? = null
+
+                for (item in ordered) {
+                    if (lightshowNotes.isNotEmpty() && item.midiNote !in lightshowNotes) {
+                        stoppedAt = item.sampleFileName
+                        break
+                    }
+                    val coords = midiNoteToLaunchpadCoords(item.midiNote)
+                    if (coords != null) {
+                        mapped.add(item.copy(row = coords.first, col = coords.second))
+                    } else {
+                        stoppedAt = item.sampleFileName
+                        break
                     }
                 }
-                unique
-                    .sortedWith(
-                        compareBy<DrumPadMapping> { firstSeenByNote[it.midiNote] ?: Double.MAX_VALUE }
-                            .thenBy { if (it.midiNote in 0..127) it.midiNote else Int.MAX_VALUE }
-                            .thenBy { extractNumericPrefix(it.sampleFileName) }
-                    )
-                    .take(64)
-                    .mapIndexed { index, item ->
-                        item.copy(row = (index / 8) + 1, col = (index % 8) + 1)
-                    }
+                mapped to stoppedAt
             }
 
             MappingLayout.FILENAME_ORDER -> {
-                unique
-                    .sortedWith(
-                        compareBy<DrumPadMapping> { extractNumericPrefix(it.sampleFileName) }
-                            .thenBy { it.sampleFileName.lowercase() }
-                    )
-                    .take(64)
-                    .mapIndexed { index, item ->
-                        item.copy(row = (index / 8) + 1, col = (index % 8) + 1)
+                val ordered = unique.sortedWith(
+                    compareBy<DrumPadMapping> { extractNumericPrefix(it.sampleFileName) }
+                        .thenBy { it.sampleFileName.lowercase() }
+                )
+                val mapped = mutableListOf<DrumPadMapping>()
+                var stoppedAt: String? = null
+                for ((index, item) in ordered.take(64).withIndex()) {
+                    if (lightshowNotes.isNotEmpty() && item.midiNote !in lightshowNotes) {
+                        stoppedAt = item.sampleFileName
+                        break
                     }
+                    mapped.add(item.copy(row = (index / 8) + 1, col = (index % 8) + 1))
+                }
+                mapped to stoppedAt
             }
 
             MappingLayout.ROW_BY_ROW_MIDI_NOTE -> {
-                unique
-                    .sortedWith(
-                        compareBy<DrumPadMapping> { if (it.midiNote in 0..127) it.midiNote else Int.MAX_VALUE }
-                            .thenBy { extractNumericPrefix(it.sampleFileName) }
-                    )
-                    .take(64)
-                    .mapIndexed { index, item ->
-                        item.copy(row = (index / 8) + 1, col = (index % 8) + 1)
+                val ordered = unique.sortedWith(
+                    compareBy<DrumPadMapping> { if (it.midiNote in 0..127) it.midiNote else Int.MAX_VALUE }
+                        .thenBy { extractNumericPrefix(it.sampleFileName) }
+                )
+                val mapped = mutableListOf<DrumPadMapping>()
+                var stoppedAt: String? = null
+                for ((index, item) in ordered.take(64).withIndex()) {
+                    if (lightshowNotes.isNotEmpty() && item.midiNote !in lightshowNotes) {
+                        stoppedAt = item.sampleFileName
+                        break
                     }
+                    mapped.add(item.copy(row = (index / 8) + 1, col = (index % 8) + 1))
+                }
+                mapped to stoppedAt
             }
 
             MappingLayout.SPLIT_4X8_DRUM_RACK -> {
-                val withCoords = mutableListOf<DrumPadMapping>()
-                val unmapped = mutableListOf<DrumPadMapping>()
+                val mapped = mutableListOf<DrumPadMapping>()
+                var stoppedAt: String? = null
 
                 for (item in unique) {
+                    if (lightshowNotes.isNotEmpty() && item.midiNote !in lightshowNotes) {
+                        stoppedAt = item.sampleFileName
+                        break
+                    }
                     val coords = midiNoteToLaunchpadCoords(item.midiNote)
                     if (coords != null) {
-                        withCoords.add(item.copy(row = coords.first, col = coords.second))
+                        mapped.add(item.copy(row = coords.first, col = coords.second))
                     } else {
-                        unmapped.add(item)
+                        stoppedAt = item.sampleFileName
+                        break
                     }
                 }
-
-                val occupied = withCoords.map { it.row to it.col }.toMutableSet()
-                var nextSlot = 0
-                for (item in unmapped) {
-                    while (nextSlot < 64) {
-                        val r = (nextSlot / 8) + 1
-                        val c = (nextSlot % 8) + 1
-                        nextSlot++
-                        if (occupied.add(r to c)) {
-                            withCoords.add(item.copy(row = r, col = c))
-                            break
-                        }
-                    }
-                }
-
-                withCoords
+                mapped
                     .associateBy { it.row to it.col }
                     .values
-                    .sortedWith(compareBy({ it.row }, { it.col }))
+                    .sortedWith(compareBy({ it.row }, { it.col })) to stoppedAt
             }
         }
     }
