@@ -4,6 +4,8 @@ import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserFactory
 import java.io.BufferedInputStream
 import java.io.ByteArrayInputStream
+import java.io.File
+import java.io.FileInputStream
 import java.io.InputStream
 import java.util.zip.GZIPInputStream
 
@@ -83,8 +85,178 @@ data class AlsImportResult(
     val layoutUsed: MappingLayout,
     val detectedVersion: AbletonVersion = AbletonVersion.UNKNOWN,
     val creatorString: String = "",
-    val stoppedAtSample: String? = null
+    val stoppedAtSample: String? = null,
+    val scannedMidiFileCount: Int = 0
 )
+
+/**
+ * Lightweight, zero-dependency Standard MIDI File (.mid/.midi) parser for external lightshow files.
+ */
+object StandardMidiFileParser {
+
+    fun findMidiFilesNearAls(alsFile: File): List<File> {
+        val rootDir = alsFile.parentFile ?: return emptyList()
+        if (!rootDir.exists() || !rootDir.isDirectory) return emptyList()
+        return rootDir.walkTopDown()
+            .onEnter { dir -> !dir.name.startsWith(".") && dir.name != "Backup" && dir.name != "__MACOSX" }
+            .filter { file ->
+                file.isFile && (file.extension.equals("mid", true) || file.extension.equals("midi", true))
+            }
+            .sortedBy { it.absolutePath.lowercase() }
+            .toList()
+    }
+
+    fun parseMidiFile(file: File): List<LightshowEvent> {
+        return try {
+            val bytes = file.readBytes()
+            parseMidiBytes(bytes, file.nameWithoutExtension)
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun parseMidiBytes(bytes: ByteArray, defaultTrackName: String): List<LightshowEvent> {
+        if (bytes.size < 14) return emptyList()
+        if (bytes[0] != 'M'.code.toByte() || bytes[1] != 'T'.code.toByte() ||
+            bytes[2] != 'h'.code.toByte() || bytes[3] != 'd'.code.toByte()
+        ) return emptyList()
+
+        val headerLen = readInt32(bytes, 4)
+        val numTracks = readUInt16(bytes, 10)
+        val division = readUInt16(bytes, 12)
+        val ticksPerQuarter = if ((division and 0x8000) == 0 && division > 0) division.toDouble() else 480.0
+
+        val events = mutableListOf<LightshowEvent>()
+        var offset = 8 + headerLen
+
+        for (t in 0 until numTracks) {
+            if (offset + 8 > bytes.size) break
+            if (bytes[offset] != 'M'.code.toByte() || bytes[offset + 1] != 'T'.code.toByte() ||
+                bytes[offset + 2] != 'r'.code.toByte() || bytes[offset + 3] != 'k'.code.toByte()
+            ) break
+
+            val trackLen = readInt32(bytes, offset + 4)
+            offset += 8
+            val trackEnd = (offset + trackLen).coerceAtMost(bytes.size)
+
+            var pos = offset
+            var currentTick = 0L
+            var runningStatus = 0
+            var trackName = defaultTrackName
+            val activeNotes = mutableMapOf<Int, Pair<Long, Int>>() // note -> (startTick, velocity)
+
+            while (pos < trackEnd) {
+                val (delta, nextPos) = readVarLen(bytes, pos, trackEnd)
+                pos = nextPos
+                currentTick += delta
+                if (pos >= trackEnd) break
+
+                var status = bytes[pos].toInt() and 0xFF
+                if (status < 0x80) {
+                    status = runningStatus
+                } else {
+                    pos++
+                    if (status < 0xF0) runningStatus = status
+                }
+
+                when {
+                    status == 0xFF -> {
+                        if (pos >= trackEnd) break
+                        val metaType = bytes[pos++].toInt() and 0xFF
+                        val (len, dataPos) = readVarLen(bytes, pos, trackEnd)
+                        pos = dataPos
+                        if (metaType == 0x03 && len > 0 && pos + len <= trackEnd) {
+                            val name = String(bytes, pos, len, Charsets.UTF_8).trim()
+                            if (name.isNotEmpty()) trackName = name
+                        }
+                        pos = (pos + len).coerceAtMost(trackEnd)
+                    }
+                    status == 0xF0 || status == 0xF7 -> {
+                        val (len, dataPos) = readVarLen(bytes, pos, trackEnd)
+                        pos = (dataPos + len).coerceAtMost(trackEnd)
+                    }
+                    (status and 0xF0) == 0x90 -> { // Note On
+                        if (pos + 2 > trackEnd) break
+                        val note = bytes[pos++].toInt() and 0x7F
+                        val vel = bytes[pos++].toInt() and 0x7F
+                        if (vel > 0) {
+                            activeNotes[note] = currentTick to vel
+                        } else {
+                            flushNote(activeNotes, note, currentTick, ticksPerQuarter, trackName, events)
+                        }
+                    }
+                    (status and 0xF0) == 0x80 -> { // Note Off
+                        if (pos + 2 > trackEnd) break
+                        val note = bytes[pos++].toInt() and 0x7F
+                        pos++ // velocity
+                        flushNote(activeNotes, note, currentTick, ticksPerQuarter, trackName, events)
+                    }
+                    (status and 0xF0) == 0xA0 || (status and 0xF0) == 0xB0 || (status and 0xF0) == 0xE0 -> {
+                        pos = (pos + 2).coerceAtMost(trackEnd)
+                    }
+                    (status and 0xF0) == 0xC0 || (status and 0xF0) == 0xD0 -> {
+                        pos = (pos + 1).coerceAtMost(trackEnd)
+                    }
+                    else -> break
+                }
+            }
+
+            // Close any hanging notes at track end
+            for (note in activeNotes.keys.toList()) {
+                flushNote(activeNotes, note, currentTick, ticksPerQuarter, trackName, events)
+            }
+
+            offset = trackEnd
+        }
+
+        return events.sortedWith(compareBy({ it.timeBeats }, { it.midiNote }))
+    }
+
+    private fun flushNote(
+        activeNotes: MutableMap<Int, Pair<Long, Int>>,
+        note: Int,
+        endTick: Long,
+        ticksPerQuarter: Double,
+        trackName: String,
+        out: MutableList<LightshowEvent>
+    ) {
+        val started = activeNotes.remove(note) ?: return
+        val startBeats = started.first / ticksPerQuarter
+        val durationBeats = ((endTick - started.first).coerceAtLeast(1L)) / ticksPerQuarter
+        val coords = AbletonAlsImporter.midiNoteToLaunchpadCoords(note)
+        out.add(
+            LightshowEvent(
+                trackName = trackName,
+                midiNote = note,
+                timeBeats = startBeats,
+                durationBeats = durationBeats,
+                velocity = started.second,
+                row = coords?.first ?: -1,
+                col = coords?.second ?: -1
+            )
+        )
+    }
+
+    private fun readInt32(b: ByteArray, off: Int): Int =
+        ((b[off].toInt() and 0xFF) shl 24) or
+            ((b[off + 1].toInt() and 0xFF) shl 16) or
+            ((b[off + 2].toInt() and 0xFF) shl 8) or
+            (b[off + 3].toInt() and 0xFF)
+
+    private fun readUInt16(b: ByteArray, off: Int): Int =
+        ((b[off].toInt() and 0xFF) shl 8) or (b[off + 1].toInt() and 0xFF)
+
+    private fun readVarLen(b: ByteArray, start: Int, limit: Int): Pair<Long, Int> {
+        var value = 0L
+        var pos = start
+        while (pos < limit) {
+            val byte = b[pos++].toInt() and 0xFF
+            value = (value shl 7) or (byte and 0x7F).toLong()
+            if ((byte and 0x80) == 0) break
+        }
+        return value to pos
+    }
+}
 
 object AlsTimelineParser {
 
@@ -190,11 +362,6 @@ object AlsTimelineParser {
         return chosen.sortedWith(compareBy({ it.timeBeats }, { it.midiNote }))
     }
 
-    /**
-     * Extracts MIDI note events from every MidiTrack in the project for Launchpad lightshow import.
-     * Prioritizes tracks whose EffectiveName / UserName looks like a lightshow/LED track,
-     * and falls back to all MidiTracks if none match the naming hints.
-     */
     fun parseLightshowEvents(xmlBytes: ByteArray): List<LightshowEvent> {
         val allEvents = mutableListOf<LightshowEvent>()
         val parser = AbletonAlsImporter.newParser(xmlBytes)
@@ -301,10 +468,26 @@ object AbletonAlsImporter {
     internal val audioRegex = Regex(".*\\.(wav|mp3|ogg|flac|aif|aiff|m4a)$", RegexOption.IGNORE_CASE)
     private val leadingDigitsRegex = Regex("^\\d+")
 
+    /**
+     * Convenience overload: pass the .als File directly and it will automatically scan
+     * the same directory and all subfolders for external .mid / .midi lightshow files.
+     */
+    fun parseDrumRack(
+        alsFile: File,
+        defaultChain: Int = 1,
+        layout: MappingLayout = MappingLayout.FIRST_PLAYED_ORDER
+    ): AlsImportResult {
+        val midiFiles = StandardMidiFileParser.findMidiFilesNearAls(alsFile)
+        return FileInputStream(alsFile).use { stream ->
+            parseDrumRack(stream, defaultChain, layout, midiFiles)
+        }
+    }
+
     fun parseDrumRack(
         inputStream: InputStream,
         defaultChain: Int = 1,
-        layout: MappingLayout = MappingLayout.FIRST_PLAYED_ORDER
+        layout: MappingLayout = MappingLayout.FIRST_PLAYED_ORDER,
+        externalMidiFiles: List<File> = emptyList()
     ): AlsImportResult {
         val xmlBytes = GZIPInputStream(BufferedInputStream(inputStream)).use { it.readBytes() }
 
@@ -327,8 +510,11 @@ object AbletonAlsImporter {
                 emptyList<DrumPadMapping>() to "None found (${detectedVersion.label})"
         }
 
-        // Step 1: Import all lightshow events onto their Launchpad coordinates first
-        val rawLightshow = AlsTimelineParser.parseLightshowEvents(xmlBytes)
+        // Step 1: Import lightshow events from inline ALS MIDI tracks + any external .mid files in subfolders
+        val inlineLightshow = AlsTimelineParser.parseLightshowEvents(xmlBytes)
+        val externalLightshow = externalMidiFiles.flatMap { StandardMidiFileParser.parseMidiFile(it) }
+        val rawLightshow = (externalLightshow + inlineLightshow)
+            .sortedWith(compareBy({ it.timeBeats }, { it.midiNote }))
 
         // Step 2: Parse timeline (MIDI clips, with AudioClip fallback)
         val rawTimeline = AlsTimelineParser.parseTimeline(xmlBytes, rawSelected)
@@ -336,7 +522,6 @@ object AbletonAlsImporter {
         // Step 3: Map audio up until the first missing lightshow pad (never shifting/reordering later notes)
         val (laidOut, stoppedAtSample) = applyLayout(rawSelected, layout, rawTimeline, rawLightshow)
 
-        // Attach final (row, col) and sampleFileName to timeline events for the mapped pads
         val finalByNote = laidOut
             .filter { it.midiNote in 0..127 }
             .associateBy { it.midiNote }
@@ -368,7 +553,8 @@ object AbletonAlsImporter {
             layoutUsed = layout,
             detectedVersion = detectedVersion,
             creatorString = creatorString,
-            stoppedAtSample = stoppedAtSample
+            stoppedAtSample = stoppedAtSample,
+            scannedMidiFileCount = externalMidiFiles.size
         )
     }
 
@@ -426,7 +612,6 @@ object AbletonAlsImporter {
         if (items.isEmpty()) return emptyList<DrumPadMapping>() to null
         val unique = items.distinctBy { it.sampleFileName }
 
-        // Build set of notes that have a lightshow event, preserving exact pad coords
         val lightshowNotes = lightshowEvents.map { it.midiNote }.toSet()
 
         return when (layout) {
