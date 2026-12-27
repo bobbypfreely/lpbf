@@ -615,6 +615,19 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 
 				val parsed = com.bobbypfreely.lpbf.import.AbletonAlsImporter.parseDrumRack(alsFile)
 
+				// Main track for the waveform. AlsReader resolves the largest matching audio in the project.
+				val alsRead = AlsReader.read(alsFile, projectDir)
+				val mainAudioPath = alsRead.audioFile?.takeIf { it.isFile }?.absolutePath
+				val decoded = if (mainAudioPath != null) {
+					setStatus("Decoding ${alsRead.audioFile?.name}...")
+					try {
+						com.bobbypfreely.lpbf.audio.AudioDecoder.decode(mainAudioPath)
+					} catch (e: Exception) {
+						android.util.Log.w("MarkAndCutFragment", "Main audio decode failed", e)
+						null
+					}
+				} else null
+
 				// Copy referenced samples into a pack sounds/ via SAF (Gemini relinker).
 				val packDir = java.io.File(importDir(context), "als_pack_${System.currentTimeMillis()}")
 				packDir.mkdirs()
@@ -641,6 +654,10 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 				val foundCount = relink.copiedCount
 				activity?.runOnUiThread {
 					if (!isAdded || view == null) return@runOnUiThread
+				if (decoded != null && mainAudioPath != null) {
+					viewModel.setDecodedAudio(decoded, mainAudioPath)
+					pruneOldImports(mainAudioPath)
+				}
 					viewModel.applyDrumRack(pads, parsed.keySoundText)
 					viewModel.enterUiMode(com.bobbypfreely.lpbf.viewmodel.ProjectViewModel.UiMode.EDIT)
 					// Paint the pads directly so a missed refresh can't hide them.
@@ -651,8 +668,10 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 					}
 					val missing = parsed.mappings.size - foundCount
 					val sample = parsed.mappings.take(4).joinToString(", ") { "n${it.midiNote}->${it.row},${it.col}" }
+					val audioNote = if (decoded != null) " track ${alsRead.audioFile?.name}" else " no track"
 					statusText.text = "Drum rack: ${parsed.mappings.size} pad(s), $foundCount copied" +
 						(if (missing > 0) ", $missing missing" else "") +
+						audioNote +
 						" | ${parsed.scannedMidiFileCount} .mid, ${parsed.lightshowEvents.size} LED ev" +
 						(if (sample.isNotEmpty()) ". $sample" else ". none parsed")
 					viewModel.logDebug("Drum rack keySound:\n${parsed.keySoundText}")
