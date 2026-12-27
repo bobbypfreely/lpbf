@@ -613,9 +613,7 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 				}
 				setStatus("Reading drum rack from ${alsFile.name}...")
 
-				val parsed = alsFile.inputStream().use {
-					com.bobbypfreely.lpbf.import.AbletonAlsImporter.parseDrumRack(it)
-				}
+				val parsed = com.bobbypfreely.lpbf.import.AbletonAlsImporter.parseDrumRack(alsFile)
 
 				// Copy referenced samples into a pack sounds/ via SAF (Gemini relinker).
 				val packDir = java.io.File(importDir(context), "als_pack_${System.currentTimeMillis()}")
@@ -654,8 +652,9 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 					val missing = parsed.mappings.size - foundCount
 					val sample = parsed.mappings.take(4).joinToString(", ") { "n${it.midiNote}->${it.row},${it.col}" }
 					statusText.text = "Drum rack: ${parsed.mappings.size} pad(s), $foundCount copied" +
-						if (missing > 0) ", $missing missing" else "" +
-						if (sample.isNotEmpty()) ". $sample" else ". none parsed"
+						(if (missing > 0) ", $missing missing" else "") +
+						" | ${parsed.scannedMidiFileCount} .mid, ${parsed.lightshowEvents.size} LED ev" +
+						(if (sample.isNotEmpty()) ". $sample" else ". none parsed")
 					viewModel.logDebug("Drum rack keySound:\n${parsed.keySoundText}")
 				}
 			} catch (e: Exception) {
