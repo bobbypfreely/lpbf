@@ -163,7 +163,8 @@ object StandardMidiFileParser {
                     status == 0xFF -> {
                         if (pos >= trackEnd) break
                         val metaType = bytes[pos++].toInt() and 0xFF
-                        val (len, dataPos) = readVarLen(bytes, pos, trackEnd)
+                        val (lenLong, dataPos) = readVarLen(bytes, pos, trackEnd)
+                        val len = lenLong.toInt()
                         pos = dataPos
                         if (metaType == 0x03 && len > 0 && pos + len <= trackEnd) {
                             val name = String(bytes, pos, len, Charsets.UTF_8).trim()
@@ -172,7 +173,8 @@ object StandardMidiFileParser {
                         pos = (pos + len).coerceAtMost(trackEnd)
                     }
                     status == 0xF0 || status == 0xF7 -> {
-                        val (len, dataPos) = readVarLen(bytes, pos, trackEnd)
+                        val (lenLong, dataPos) = readVarLen(bytes, pos, trackEnd)
+                        val len = lenLong.toInt()
                         pos = (dataPos + len).coerceAtMost(trackEnd)
                     }
                     (status and 0xF0) == 0x90 -> { // Note On
