@@ -43,6 +43,7 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 
 	private data class DragState(val markIndex: Int, val originalMs: Int, val startRawX: Float)
 	private var dragState: DragState? = null
+	private var pastEndDialogShowing = false
 
 	private var highlightedMarkMs: Int? = null
 	private val highlightClearHandler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -382,11 +383,13 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 				is MarkingSession.RippleResult.Success -> viewModel.notifySegmentsChanged()
 				is MarkingSession.RippleResult.PastEnd -> {
 					marker.translationX = 0f
+					if (pastEndDialogShowing) return
+					pastEndDialogShowing = true
 					val count = result.cuts
 					val message = if (count == 1) {
-						"That shift pushes the last cut past the end of the track. Delete that cut?"
+						"That shift pushes the next cut past the end. Delete that later cut? The one you moved stays."
 					} else {
-						"That shift pushes $count cuts past the end of the track. Delete them?"
+						"That shift pushes $count later cuts past the end. Delete them? The one you moved stays."
 					}
 					AlertDialog.Builder(requireContext())
 						.setTitle("Past the end")
@@ -396,6 +399,7 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 							viewModel.notifySegmentsChanged()
 						}
 						.setNegativeButton("Cancel", null)
+						.setOnDismissListener { pastEndDialogShowing = false }
 						.show()
 				}
 				is MarkingSession.RippleResult.Rejected -> {

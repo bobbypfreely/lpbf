@@ -167,25 +167,26 @@ class MarkingSession(private val trackDurationMs: Int) {
 			return RippleResult.Rejected("Can't move mark before the previous mark ($lowerBound ms)")
 		}
 
-		val delta = newPositionMs - marks[index]
-		val dropped = cutsPastEnd(index, delta)
+		// The mark being dragged is never deleted. Overshoot clamps to the end.
+		val clamped = newPositionMs.coerceAtMost(trackDurationMs)
+		val delta = clamped - marks[index]
+		val dropped = cutsAfterPastEnd(index, delta)
 		if (dropped > 0 && !dropPastEnd) return RippleResult.PastEnd(dropped)
 
 		pushUndoSnapshot()
-		for (i in index until marks.size) {
+		marks[index] = clamped
+		for (i in index + 1 until marks.size) {
 			marks[i] = marks[i] + delta
 		}
 		repeat(dropped) { dropLastCut() }
 		return RippleResult.Success
 	}
 
-	private fun cutsPastEnd(index: Int, delta: Int): Int {
-		val shifted = IntArray(marks.size) { i -> if (i >= index) marks[i] + delta else marks[i] }
-		var size = shifted.size
+	/** Cuts after the dragged mark that would land past the track end. */
+	private fun cutsAfterPastEnd(index: Int, delta: Int): Int {
 		var dropped = 0
-		while (size > 1 && shifted[size - 1] > trackDurationMs) {
-			dropped++
-			size--
+		for (i in marks.lastIndex downTo index + 1) {
+			if (marks[i] + delta > trackDurationMs) dropped++ else break
 		}
 		return dropped
 	}
