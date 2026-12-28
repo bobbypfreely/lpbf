@@ -658,7 +658,18 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 					viewModel.setDecodedAudio(decoded, mainAudioPath)
 					pruneOldImports(mainAudioPath)
 				}
-					viewModel.applyDrumRack(pads, parsed.keySoundText)
+					val midiMapped = if (parsed.timeline.isNotEmpty() && decoded != null) {
+						viewModel.applyMidiTimeline(
+							parsed.timeline,
+							pads,
+							parsed.keySoundText,
+							alsRead.bpm,
+							decoded.totalDurationMs,
+						)
+					} else {
+						viewModel.applyDrumRack(pads, parsed.keySoundText)
+						0
+					}
 					viewModel.enterUiMode(com.bobbypfreely.lpbf.viewmodel.ProjectViewModel.UiMode.EDIT)
 					// Paint the pads directly so a missed refresh can't hide them.
 					val grid = (activity as? com.bobbypfreely.lpbf.MainActivity)?.mainLaunchpadGrid()
@@ -669,9 +680,11 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 					val missing = parsed.mappings.size - foundCount
 					val sample = parsed.mappings.take(4).joinToString(", ") { "n${it.midiNote}->${it.row},${it.col}" }
 					val audioNote = if (decoded != null) " track ${alsRead.audioFile?.name}" else " no track"
+					val midiNote = if (parsed.timeline.isNotEmpty()) " | MIDI ${parsed.timeline.size} notes, $midiMapped mapped" else ""
 					statusText.text = "Drum rack: ${parsed.mappings.size} pad(s), $foundCount copied" +
 						(if (missing > 0) ", $missing missing" else "") +
 						audioNote +
+						midiNote +
 						" | ${parsed.scannedMidiFileCount} .mid, ${parsed.lightshowEvents.size} LED ev" +
 						(if (sample.isNotEmpty()) ". $sample" else ". none parsed")
 					viewModel.logDebug("Drum rack keySound:\n${parsed.keySoundText}")
