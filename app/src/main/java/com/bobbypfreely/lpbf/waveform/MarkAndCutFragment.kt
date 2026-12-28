@@ -523,7 +523,22 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 	}
 
 	/** Persistent import dir under filesDir — cacheDir gets wiped and causes FILE_NOT_FOUND after rotate/headphones. */
-	private fun importDir(context: android.content.Context): java.io.File =
+		/** Duration from file metadata. No PCM. */
+	private fun durationMsOf(path: String?): Int {
+		if (path.isNullOrBlank()) return 60_000
+		val retriever = android.media.MediaMetadataRetriever()
+		return try {
+			retriever.setDataSource(path)
+			retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)
+				?.toIntOrNull()?.takeIf { it > 0 } ?: 60_000
+		} catch (_: Exception) {
+			60_000
+		} finally {
+			try { retriever.release() } catch (_: Exception) {}
+		}
+	}
+
+private fun importDir(context: android.content.Context): java.io.File =
 		java.io.File(context.filesDir, "imports").also { it.mkdirs() }
 
 	private fun pruneOldImports(keepPath: String?) {
@@ -624,6 +639,7 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 				val alsRead = AlsReader.read(alsFile, projectDir)
 				val mainFile = alsRead.audioFile?.takeIf { it.isFile }
 				val mainAudioPath = mainFile?.absolutePath
+				val trackDurationMs = durationMsOf(mainAudioPath)
 
 				// Copy referenced samples into a pack sounds/ via SAF (Gemini relinker).
 				val packDir = java.io.File(importDir(context), "als_pack_${System.currentTimeMillis()}")
@@ -655,13 +671,13 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 					viewModel.cachedFilePath = mainAudioPath
 					pruneOldImports(mainAudioPath)
 				}
-					val midiMapped = if (parsed.timeline.isNotEmpty() && decoded != null) {
+					val midiMapped = if (parsed.timeline.isNotEmpty()) {
 						viewModel.applyMidiTimeline(
 							parsed.timeline,
 							pads,
 							parsed.keySoundText,
 							alsRead.bpm,
-							decoded.totalDurationMs,
+							trackDurationMs,
 						)
 					} else {
 						viewModel.applyDrumRack(pads, parsed.keySoundText)
