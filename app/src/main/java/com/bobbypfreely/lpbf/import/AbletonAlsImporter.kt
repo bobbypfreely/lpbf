@@ -611,35 +611,33 @@ object AbletonAlsImporter {
         timeline: List<PadLaunchEvent>,
         lightshowEvents: List<LightshowEvent>
     ): Pair<List<DrumPadMapping>, String?> {
+        // timeline + lightshowEvents stay on the signature; they no longer drop samples.
+        if (timeline.isEmpty() && lightshowEvents.isEmpty()) {
+            // still lay every sample out
+        }
         if (items.isEmpty()) return emptyList<DrumPadMapping>() to null
         val unique = items.distinctBy { it.sampleFileName }
 
-        val lightshowNotes = lightshowEvents.map { it.midiNote }.toSet()
-
+        // MIDI notes are the mold, not a filter. A sample whose note is missing
+        // from the lightshow, or outside the pad range, still loads.
         return when (layout) {
             MappingLayout.FIRST_PLAYED_ORDER -> {
                 val ordered = unique.sortedWith(
                     compareBy<DrumPadMapping> { if (it.midiNote in 0..127) it.midiNote else Int.MAX_VALUE }
                         .thenBy { extractNumericPrefix(it.sampleFileName) }
                 )
-
                 val mapped = mutableListOf<DrumPadMapping>()
-                var stoppedAt: String? = null
-
+                var fallback = 0
                 for (item in ordered) {
-                    if (lightshowNotes.isNotEmpty() && item.midiNote !in lightshowNotes) {
-                        stoppedAt = item.sampleFileName
-                        break
-                    }
+                    if (mapped.size >= 64) break
                     val coords = midiNoteToLaunchpadCoords(item.midiNote)
                     if (coords != null) {
                         mapped.add(item.copy(row = coords.first, col = coords.second))
                     } else {
-                        stoppedAt = item.sampleFileName
-                        break
+                        placeUnmapped(mapped, item, fallback).also { fallback = it }
                     }
                 }
-                mapped to stoppedAt
+                mapped to null
             }
 
             MappingLayout.FILENAME_ORDER -> {
@@ -648,15 +646,10 @@ object AbletonAlsImporter {
                         .thenBy { it.sampleFileName.lowercase() }
                 )
                 val mapped = mutableListOf<DrumPadMapping>()
-                var stoppedAt: String? = null
                 for ((index, item) in ordered.take(64).withIndex()) {
-                    if (lightshowNotes.isNotEmpty() && item.midiNote !in lightshowNotes) {
-                        stoppedAt = item.sampleFileName
-                        break
-                    }
                     mapped.add(item.copy(row = (index / 8) + 1, col = (index % 8) + 1))
                 }
-                mapped to stoppedAt
+                mapped to null
             }
 
             MappingLayout.ROW_BY_ROW_MIDI_NOTE -> {
@@ -665,40 +658,45 @@ object AbletonAlsImporter {
                         .thenBy { extractNumericPrefix(it.sampleFileName) }
                 )
                 val mapped = mutableListOf<DrumPadMapping>()
-                var stoppedAt: String? = null
                 for ((index, item) in ordered.take(64).withIndex()) {
-                    if (lightshowNotes.isNotEmpty() && item.midiNote !in lightshowNotes) {
-                        stoppedAt = item.sampleFileName
-                        break
-                    }
                     mapped.add(item.copy(row = (index / 8) + 1, col = (index % 8) + 1))
                 }
-                mapped to stoppedAt
+                mapped to null
             }
 
             MappingLayout.SPLIT_4X8_DRUM_RACK -> {
                 val mapped = mutableListOf<DrumPadMapping>()
-                var stoppedAt: String? = null
-
+                var fallback = 0
                 for (item in unique) {
-                    if (lightshowNotes.isNotEmpty() && item.midiNote !in lightshowNotes) {
-                        stoppedAt = item.sampleFileName
-                        break
-                    }
+                    if (mapped.size >= 64) break
                     val coords = midiNoteToLaunchpadCoords(item.midiNote)
                     if (coords != null) {
                         mapped.add(item.copy(row = coords.first, col = coords.second))
                     } else {
-                        stoppedAt = item.sampleFileName
-                        break
+                        fallback = placeUnmapped(mapped, item, fallback)
                     }
                 }
                 mapped
                     .associateBy { it.row to it.col }
                     .values
-                    .sortedWith(compareBy({ it.row }, { it.col })) to stoppedAt
+                    .sortedWith(compareBy({ it.row }, { it.col })) to null
             }
         }
+    }
+
+
+    private fun placeUnmapped(mapped: MutableList<DrumPadMapping>, item: DrumPadMapping, start: Int): Int {
+        var i = start
+        while (i < 64 && mapped.size < 64) {
+            val row = (i / 8) + 1
+            val col = (i % 8) + 1
+            i++
+            if (mapped.none { it.row == row && it.col == col }) {
+                mapped.add(item.copy(row = row, col = col))
+                return i
+            }
+        }
+        return i
     }
 
     private fun extractNumericPrefix(fileName: String): Int {

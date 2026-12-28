@@ -195,18 +195,15 @@ object AlsReader {
 		var unmappedLights = 0
 		val lightEvents = ArrayList<LightEvent>(lightNotes.size)
 		for (note in lightNotes) {
-			val midi = note.midiNote
-			val pad = if (midi == null) null else midiNoteToPad(midi)
-			if (midi == null || pad == null) {
-				unmappedLights++
-				continue
-			}
+			val midi = note.midiNote ?: continue
+			val pad = midiNoteToPad(midi)
+			if (pad == null) unmappedLights++
 			val beat = noteToTimelineBeat(note.noteTime, note.clipStart)
 			lightEvents.add(
 				LightEvent(
-					x = pad.x,
-					y = pad.y,
-					chain = pad.chain,
+					x = pad?.x ?: 0,
+					y = pad?.y ?: 0,
+					chain = pad?.chain ?: 0,
 					velocity = note.velocity,
 					colorIndex = velocityToColorIndex(note.velocity),
 					startMs = beatsToMs(beat, bpm),
@@ -258,8 +255,8 @@ object AlsReader {
 		if (trackDurationMs <= 1) return PressLayout(emptyList(), 0, 0, 0)
 		val presses = result.marks.mapNotNull { mark ->
 			val note = mark.midiNote ?: return@mapNotNull null
-			val pad = midiNoteToPad(note) ?: return@mapNotNull null
 			if (mark.timeMs <= 0 || mark.timeMs >= trackDurationMs) return@mapNotNull null
+			val pad = midiNoteToPad(note)
 			mark to pad
 		}.sortedBy { it.first.timeMs }
 		if (presses.isEmpty()) return PressLayout(emptyList(), 0, 0, 0)
@@ -297,7 +294,7 @@ object AlsReader {
 			lightsUsed += owned.size
 			val end = minOf(maxOf(naturalEnd, lightEnd), nextStart).coerceIn(start + 1, trackDurationMs)
 			val pattern = patternFor(owned, start, end - start)
-				?: pressColor(pad, mark.velocity)
+				?: if (pad != null) pressColor(pad, mark.velocity) else null
 			cuts.add(LaidCut(end, pad, pattern))
 			cursor = end
 		}
@@ -314,10 +311,10 @@ object AlsReader {
 			// No track named Light: treat mapped MIDI notes as the lightshow.
 			result.marks.mapNotNull { mark ->
 				val note = mark.midiNote ?: return@mapNotNull null
-				val pad = midiNoteToPad(note) ?: return@mapNotNull null
+				val pad = midiNoteToPad(note)
 				if (mark.timeMs <= 0 || mark.timeMs >= trackDurationMs) return@mapNotNull null
 				LightEvent(
-					x = pad.x, y = pad.y, chain = pad.chain,
+					x = pad?.x ?: 0, y = pad?.y ?: 0, chain = pad?.chain ?: 0,
 					velocity = mark.velocity,
 					colorIndex = velocityToColorIndex(mark.velocity),
 					startMs = mark.timeMs,

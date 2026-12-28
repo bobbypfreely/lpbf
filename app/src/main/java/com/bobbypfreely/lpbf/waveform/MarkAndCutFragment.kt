@@ -987,9 +987,28 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 				loop = entry.loop,
 				wormhole = entry.wormhole,
 			)
+		}.toMutableList()
+		val used = sources.map { java.io.File(it.filePath).absolutePath }.toMutableSet()
+		fun addLoose(dir: java.io.File) {
+			dir.listFiles()?.forEach { f ->
+				if (f.isDirectory) addLoose(f)
+				else if (f.isFile && f.absolutePath !in used) {
+					val ext = f.extension.lowercase()
+					if (ext.isEmpty() || ext in setOf("wav", "wave", "mp3", "ogg", "flac", "aif", "aiff", "m4a", "aac")) {
+						used.add(f.absolutePath)
+						sources.add(
+							com.bobbypfreely.lpbf.audio.ImportClipSource(
+								filePath = f.absolutePath,
+								button = null,
+							)
+						)
+					}
+				}
+			}
 		}
+		addLoose(read.soundsDir)
 		if (sources.isEmpty()) {
-			setStatus("Unipack has no sounds mapped -- nothing to import.")
+			setStatus("No sounds in this pack.")
 			return
 		}
 
