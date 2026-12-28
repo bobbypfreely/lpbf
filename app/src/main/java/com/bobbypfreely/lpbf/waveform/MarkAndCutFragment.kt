@@ -619,8 +619,9 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 				val alsRead = AlsReader.read(alsFile, projectDir)
 				val mainFile = alsRead.audioFile?.takeIf { it.isFile }
 				val mainAudioPath = mainFile?.absolutePath
-				// Full PCM of a long track fills the 256MB heap. Skip decode over 40MB.
-				val decoded = if (mainFile != null && mainFile.length() <= 40L * 1024 * 1024) {
+				// Full PCM of a long track fills the heap. Cap by the phone's memory class.
+				val maxDecode = com.bobbypfreely.lpbf.audio.DeviceMemory.maxDecodeBytes(context)
+				val decoded = if (mainFile != null && mainFile.length() <= maxDecode) {
 					setStatus("Decoding ${mainFile.name}...")
 					try {
 						com.bobbypfreely.lpbf.audio.AudioDecoder.decode(mainAudioPath!!)
