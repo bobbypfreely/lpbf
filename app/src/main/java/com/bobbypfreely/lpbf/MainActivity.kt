@@ -130,7 +130,7 @@ class MainActivity : AppCompatActivity() {
 			harness = com.bobbypfreely.lpbf.harness.LpbfHarness.assemble(
 				context = this, grid = { launchpadGrid },
 				isLightsAuthoring = { viewModel.uiMode.value == ProjectViewModel.UiMode.LIGHTS },
-				onLightsBusy = { busy -> lightsPlaying = busy; if (!busy) refreshSideLists() },
+				onLightsBusy = { busy -> lightsPlaying = busy },
 			)
 		} catch (e: Exception) {
 			android.util.Log.e("MainActivity", "Harness assemble failed", e)
@@ -151,7 +151,7 @@ class MainActivity : AppCompatActivity() {
 				harness = com.bobbypfreely.lpbf.harness.LpbfHarness.assemble(
 					context = this, grid = { launchpadGrid },
 					isLightsAuthoring = { viewModel.uiMode.value == ProjectViewModel.UiMode.LIGHTS },
-					onLightsBusy = { busy -> lightsPlaying = busy; if (!busy) refreshSideLists() },
+					onLightsBusy = { busy -> lightsPlaying = busy },
 				)
 				viewModel.cachedFilePath?.let { harness.setSource(it) }
 				viewModel.logDebug("Harness reset for track gen $gen")
@@ -546,8 +546,11 @@ class MainActivity : AppCompatActivity() {
 			}
 		}
 		val soundSummary = findViewById<TextView?>(R.id.soundFolderSummary)
-		soundSummary?.text = if (soundLines.isEmpty()) "(no mappings yet)" else soundLines.joinToString("\n")
-		soundEditor.setText(soundLines.joinToString("\n"))
+		val summary = if (soundLines.isEmpty()) "(no mappings yet)" else soundLines.joinToString("\n")
+		if (soundSummary?.text?.toString() != summary) soundSummary?.text = summary
+		// Cap the editor. A huge setText builds a DynamicLayout and OOMs a full heap.
+		val editorText = if (soundLines.size <= 200) summary else soundLines.take(200).joinToString("\n") + "\n... ${soundLines.size - 200} more"
+		if (soundEditor.text?.toString() != editorText) soundEditor.setText(editorText)
 		soundSummary?.setOnClickListener {
 			if (soundLines.isEmpty()) return@setOnClickListener
 			if (!bottomOpen) setBottomOpen(true)

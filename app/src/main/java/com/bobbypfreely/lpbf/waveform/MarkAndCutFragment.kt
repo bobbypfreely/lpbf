@@ -617,11 +617,13 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 
 				// Main track for the waveform. AlsReader resolves the largest matching audio in the project.
 				val alsRead = AlsReader.read(alsFile, projectDir)
-				val mainAudioPath = alsRead.audioFile?.takeIf { it.isFile }?.absolutePath
-				val decoded = if (mainAudioPath != null) {
-					setStatus("Decoding ${alsRead.audioFile?.name}...")
+				val mainFile = alsRead.audioFile?.takeIf { it.isFile }
+				val mainAudioPath = mainFile?.absolutePath
+				// Full PCM of a long track fills the 256MB heap. Skip decode over 40MB.
+				val decoded = if (mainFile != null && mainFile.length() <= 40L * 1024 * 1024) {
+					setStatus("Decoding ${mainFile.name}...")
 					try {
-						com.bobbypfreely.lpbf.audio.AudioDecoder.decode(mainAudioPath)
+						com.bobbypfreely.lpbf.audio.AudioDecoder.decode(mainAudioPath!!)
 					} catch (e: Exception) {
 						android.util.Log.w("MarkAndCutFragment", "Main audio decode failed", e)
 						null

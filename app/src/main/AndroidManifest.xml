@@ -26,6 +26,7 @@
                 android:label="@string/app_name"
                 android:supportsRtl="true"
                 android:requestLegacyExternalStorage="true"
+                android:largeHeap="true"
                 android:theme="@style/Theme.LPBF">
 
                 <!-- configChanges: orientation / audio-route size changes must NOT recreate
