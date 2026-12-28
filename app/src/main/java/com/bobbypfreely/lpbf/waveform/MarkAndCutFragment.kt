@@ -616,20 +616,10 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 				val parsed = com.bobbypfreely.lpbf.import.AbletonAlsImporter.parseDrumRack(alsFile)
 
 				// Main track for the waveform. AlsReader resolves the largest matching audio in the project.
+				// Waveform is rarely used. Keep the file path for playback, do not decode PCM.
 				val alsRead = AlsReader.read(alsFile, projectDir)
 				val mainFile = alsRead.audioFile?.takeIf { it.isFile }
 				val mainAudioPath = mainFile?.absolutePath
-				// Full PCM of a long track fills the heap. Cap by the phone's memory class.
-				val maxDecode = com.bobbypfreely.lpbf.audio.DeviceMemory.maxDecodeBytes(context)
-				val decoded = if (mainFile != null && mainFile.length() <= maxDecode) {
-					setStatus("Decoding ${mainFile.name}...")
-					try {
-						com.bobbypfreely.lpbf.audio.AudioDecoder.decode(mainAudioPath!!)
-					} catch (e: Exception) {
-						android.util.Log.w("MarkAndCutFragment", "Main audio decode failed", e)
-						null
-					}
-				} else null
 
 				// Copy referenced samples into a pack sounds/ via SAF (Gemini relinker).
 				val packDir = java.io.File(importDir(context), "als_pack_${System.currentTimeMillis()}")
@@ -657,8 +647,8 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 				val foundCount = relink.copiedCount
 				activity?.runOnUiThread {
 					if (!isAdded || view == null) return@runOnUiThread
-				if (decoded != null && mainAudioPath != null) {
-					viewModel.setDecodedAudio(decoded, mainAudioPath)
+				if (mainAudioPath != null) {
+					viewModel.cachedFilePath = mainAudioPath
 					pruneOldImports(mainAudioPath)
 				}
 					val midiMapped = if (parsed.timeline.isNotEmpty() && decoded != null) {
@@ -682,7 +672,7 @@ class MarkAndCutFragment : Fragment(R.layout.fragment_mark_and_cut), WaveformVie
 					}
 					val missing = parsed.mappings.size - foundCount
 					val sample = parsed.mappings.take(4).joinToString(", ") { "n${it.midiNote}->${it.row},${it.col}" }
-					val audioNote = if (decoded != null) " track ${alsRead.audioFile?.name}" else " no track"
+					val audioNote = if (mainAudioPath != null) " track ${alsRead.audioFile?.name}" else " no track"
 					val midiNote = if (parsed.timeline.isNotEmpty()) " | MIDI ${parsed.timeline.size} notes, $midiMapped mapped" else ""
 					statusText.text = "Drum rack: ${parsed.mappings.size} pad(s), $foundCount copied" +
 						(if (missing > 0) ", $missing missing" else "") +
