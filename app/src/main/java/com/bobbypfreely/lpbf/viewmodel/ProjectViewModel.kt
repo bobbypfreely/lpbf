@@ -389,45 +389,67 @@ class ProjectViewModel : ViewModel(), PadInputListener {
 		fun buttonFor(row: Int, col: Int) =
 			if (row in 1..8 && col in 1..8) ButtonRef(0, (8 - row).coerceIn(0, 7), (col - 1).coerceIn(0, 7)) else null
 
-		val raw = events
-			.filter { it.row in 1..8 && it.col in 1..8 }
-			.map { ev ->
-				val start = beatsToMs(ev.timeBeats)
-				val end = (start + beatsToMs(ev.durationBeats).coerceAtLeast(50)).coerceAtMost(duration)
-				Triple(start, end, buttonFor(ev.row, ev.col))
-			}
-			.filter { it.third != null }
-			.sortedBy { it.first }
+		val notes = events.mapNotNull { ev ->
+			val button = buttonFor(ev.row, ev.col) ?: return@mapNotNull null
+			val start = beatsToMs(ev.timeBeats)
+			start to button
+		}.sortedBy { it.first }
 
-		// Merge consecutive notes on the same pad that are close together (< 800 ms gap).
+		if (notes.isEmpty()) {
+			logDebug("MIDI cuts: no mappable notes")
+			return 0
+		}
+
+		// Bucket notes into ~2s windows. Each window becomes one cut assigned to the most-used pad in that window.
+		// Caps total cuts so lightshows don't explode into thousands of micro-slices.
+		val windowMs = 2000
+		val buckets = LinkedHashMap<Int, MutableMap<ButtonRef, Int>>()
+		for ((start, button) in notes) {
+			val key = start / windowMs
+			val counts = buckets.getOrPut(key) { mutableMapOf() }
+			counts[button] = (counts[button] ?: 0) + 1
+		}
+
+		val segments = buckets.entries
+			.sortedBy { it.key }
+			.map { (key, counts) ->
+				val pad = counts.maxByOrNull { it.value }?.key ?: return@map null
+				val start = key * windowMs
+				val end = ((key + 1) * windowMs).coerceAtMost(duration)
+				Triple(start, end, pad)
+			}
+			.filterNotNull()
+
+		// Merge adjacent windows that picked the same pad.
 		val merged = mutableListOf<Triple<Int, Int, ButtonRef>>()
-		for ((start, end, button) in raw) {
-			val b = button ?: continue
+		for (seg in segments) {
 			if (merged.isEmpty()) {
-				merged.add(Triple(start, end, b))
+				merged.add(seg)
 				continue
 			}
 			val last = merged.last()
-			if (last.third == b && start <= last.second + 800) {
-				merged[merged.lastIndex] = Triple(last.first, maxOf(last.second, end), b)
+			if (last.third == seg.third && seg.first <= last.second + 500) {
+				merged[merged.lastIndex] = Triple(last.first, maxOf(last.second, seg.second), last.third)
 			} else {
-				merged.add(Triple(start, end, b))
+				merged.add(seg)
 			}
 		}
+
+		// Cap at 48 cuts so the timeline stays usable.
+		val cuts = if (merged.size > 48) merged.take(48) else merged
 
 		var mapped = 0
 		val presses = ArrayList<com.bobbypfreely.lpbf.unipack.AutoPlayPress>()
 		val seen = HashMap<ButtonRef, Int>()
 
-		// Force first cut to start at 0.
-		if (merged.isNotEmpty() && merged.first().first > 0) {
-			when (session.recordMark(merged.first().first, null)) {
-				is MarkingSession.RecordResult.ExceedsCap -> session.resolveCapPlaceAnyway(merged.first().first, null)
+		if (cuts.isNotEmpty() && cuts.first().first > 0) {
+			when (session.recordMark(cuts.first().first, null)) {
+				is MarkingSession.RecordResult.ExceedsCap -> session.resolveCapPlaceAnyway(cuts.first().first, null)
 				else -> {}
 			}
 		}
 
-		for ((start, end, button) in merged) {
+		for ((start, end, button) in cuts) {
 			if (session.lastMarkMs() >= duration) break
 			if (start > session.lastMarkMs()) {
 				when (session.recordMark(start, null)) {
@@ -458,9 +480,11 @@ class ProjectViewModel : ViewModel(), PadInputListener {
 		setAutoPlay(presses, null, emptyList())
 		setAutoPlayEnabled(true)
 		notifySegmentsChanged()
-		logDebug("MIDI cuts: ${raw.size} raw note(s) -> ${merged.size} merged, $mapped on a pad, track ${duration}ms")
+		val uniquePads = notes.map { it.second }.distinct().size
+		logDebug("MIDI cuts: ${notes.size} notes, $uniquePads pads -> ${cuts.size} segments, $mapped mapped, track ${duration}ms")
 		return mapped
 	}
+
 
 	/** Places Ableton slices in order. Each cut's button is the drum-rack pad, not the next one. */
 	fun applyAlsCuts(cuts: List<com.bobbypfreely.lpbf.waveform.AlsReader.LaidCut>): Int {

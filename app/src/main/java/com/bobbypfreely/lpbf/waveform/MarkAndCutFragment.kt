@@ -672,10 +672,11 @@ private fun importDir(context: android.content.Context): java.io.File =
 					val mapped = if (events.isNotEmpty()) {
 						viewModel.applyMidiCuts(events, bpm, trackDurationMs)
 					} else 0
-					val audioNote = if (mainAudioPath != null) " track ${mainFile?.name}" else " no full track"
-					val midiNote = if (midNotes.isNotEmpty()) " | ${midFiles.size} mid, ${midNotes.size} notes" else " | ALS notes"
+					val uniquePads = events.map { it.row to it.col }.distinct().size
+					val audioNote = if (mainAudioPath != null) " track ${mainFile?.name}" else " NO TRACK"
+					val midiNote = if (midNotes.isNotEmpty()) " | ${midFiles.size} mid, ${midNotes.size} notes, $uniquePads pads" else " | ALS notes, $uniquePads pads"
 					statusText.text = "Ableton: $mapped cuts$audioNote$midiNote @ ${bpm.toInt()} BPM"
-					viewModel.logDebug("Ableton import: bpm=$bpm duration=$trackDurationMs events=${events.size} mapped=$mapped")
+					viewModel.logDebug("Ableton import: bpm=$bpm duration=$trackDurationMs events=${events.size} uniquePads=$uniquePads mapped=$mapped")
 				}
 			} catch (e: Exception) {
 				android.util.Log.e("MarkAndCutFragment", "Ableton import failed", e)
