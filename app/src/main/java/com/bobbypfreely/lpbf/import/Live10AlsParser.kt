@@ -118,7 +118,7 @@ object Live10AlsParser {
                                             chain = defaultChain,
                                             row = -1,
                                             col = -1,
-                                            midiNote = 128 - rawNote,
+                                            midiNote = rawNote,
                                             sampleFileName = AbletonAlsImporter.sanitizeFileName(rawPath),
                                             rawRelativePath = rawPath,
                                             padName = currentPartName,
