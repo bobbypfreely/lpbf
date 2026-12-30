@@ -671,13 +671,13 @@ private fun importDir(context: android.content.Context): java.io.File =
 					viewModel.cachedFilePath = mainAudioPath
 					pruneOldImports(mainAudioPath)
 				}
-					val midiMapped = if (parsed.timeline.isNotEmpty()) {
+					val midFiles = com.bobbypfreely.lpbf.import.StandardMidiFileParser.findMidiFilesNearAls(alsFile)
+					val midNotes = midFiles.flatMap { com.bobbypfreely.lpbf.import.StandardMidiFileParser.parseMidiFile(it) }
+					val midiMapped = if (midNotes.isNotEmpty()) {
+						viewModel.applyMidiCuts(midNotes, alsRead.bpm, trackDurationMs)
+					} else if (parsed.timeline.isNotEmpty()) {
 						viewModel.applyMidiTimeline(
-							parsed.timeline,
-							pads,
-							parsed.keySoundText,
-							alsRead.bpm,
-							trackDurationMs,
+							parsed.timeline, pads, parsed.keySoundText, alsRead.bpm, trackDurationMs,
 						)
 					} else {
 						viewModel.applyDrumRack(pads, parsed.keySoundText)
@@ -693,7 +693,7 @@ private fun importDir(context: android.content.Context): java.io.File =
 					val missing = parsed.mappings.size - foundCount
 					val sample = parsed.mappings.take(4).joinToString(", ") { "n${it.midiNote}->${it.row},${it.col}" }
 					val audioNote = if (mainAudioPath != null) " track ${alsRead.audioFile?.name}" else " no track"
-					val midiNote = if (parsed.timeline.isNotEmpty()) " | MIDI ${parsed.timeline.size} notes, $midiMapped mapped" else ""
+					val midiNote = if (midNotes.isNotEmpty()) " | ${midFiles.size} mid, ${midNotes.size} notes, $midiMapped cuts" else if (parsed.timeline.isNotEmpty()) " | MIDI ${parsed.timeline.size} notes, $midiMapped mapped" else ""
 					statusText.text = "Drum rack: ${parsed.mappings.size} pad(s), $foundCount copied" +
 						(if (missing > 0) ", $missing missing" else "") +
 						audioNote +
