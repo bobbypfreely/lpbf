@@ -388,35 +388,65 @@ class ProjectViewModel : ViewModel(), PadInputListener {
 		}
 		fun buttonFor(row: Int, col: Int) =
 			if (row in 1..8 && col in 1..8) ButtonRef(0, (8 - row).coerceIn(0, 7), (col - 1).coerceIn(0, 7)) else null
-		val notes = events
+
+		val raw = events
 			.filter { it.row in 1..8 && it.col in 1..8 }
-			.sortedWith(compareBy({ it.timeBeats }, { it.midiNote }))
+			.map { ev ->
+				val start = beatsToMs(ev.timeBeats)
+				val end = (start + beatsToMs(ev.durationBeats).coerceAtLeast(50)).coerceAtMost(duration)
+				Triple(start, end, buttonFor(ev.row, ev.col))
+			}
+			.filter { it.third != null }
+			.sortedBy { it.first }
+
+		// Merge consecutive notes on the same pad that are close together (< 800 ms gap).
+		val merged = mutableListOf<Triple<Int, Int, ButtonRef>>()
+		for ((start, end, button) in raw) {
+			val b = button ?: continue
+			if (merged.isEmpty()) {
+				merged.add(Triple(start, end, b))
+				continue
+			}
+			val last = merged.last()
+			if (last.third == b && start <= last.second + 800) {
+				merged[merged.lastIndex] = Triple(last.first, maxOf(last.second, end), b)
+			} else {
+				merged.add(Triple(start, end, b))
+			}
+		}
+
 		var mapped = 0
 		val presses = ArrayList<com.bobbypfreely.lpbf.unipack.AutoPlayPress>()
 		val seen = HashMap<ButtonRef, Int>()
-		for (ev in notes) {
+
+		// Force first cut to start at 0.
+		if (merged.isNotEmpty() && merged.first().first > 0) {
+			when (session.recordMark(merged.first().first, null)) {
+				is MarkingSession.RecordResult.ExceedsCap -> session.resolveCapPlaceAnyway(merged.first().first, null)
+				else -> {}
+			}
+		}
+
+		for ((start, end, button) in merged) {
 			if (session.lastMarkMs() >= duration) break
-			val start = beatsToMs(ev.timeBeats)
-			val end = (start + beatsToMs(ev.durationBeats).coerceAtLeast(1)).coerceAtMost(duration)
-			val button = buttonFor(ev.row, ev.col)
 			if (start > session.lastMarkMs()) {
 				when (session.recordMark(start, null)) {
 					is MarkingSession.RecordResult.ExceedsCap -> session.resolveCapPlaceAnyway(start, null)
 					else -> {}
 				}
 			}
-			if (end <= session.lastMarkMs()) continue
-			when (session.recordMark(end, button)) {
-				is MarkingSession.RecordResult.ExceedsCap -> session.resolveCapPlaceAnyway(end, button)
+			val cutEnd = end.coerceAtMost(duration).coerceAtLeast(session.lastMarkMs() + 1)
+			if (cutEnd <= session.lastMarkMs()) continue
+			when (session.recordMark(cutEnd, button)) {
+				is MarkingSession.RecordResult.ExceedsCap -> session.resolveCapPlaceAnyway(cutEnd, button)
 				else -> {}
 			}
-			if (button != null) {
-				mapped++
-				val occ = seen.getOrDefault(button, 0)
-				seen[button] = occ + 1
-				presses.add(com.bobbypfreely.lpbf.unipack.AutoPlayPress(button, start, occ))
-			}
+			mapped++
+			val occ = seen.getOrDefault(button, 0)
+			seen[button] = occ + 1
+			presses.add(com.bobbypfreely.lpbf.unipack.AutoPlayPress(button, start, occ))
 		}
+
 		if (session.lastMarkMs() < duration) {
 			when (session.recordMark(duration, null)) {
 				is MarkingSession.RecordResult.ExceedsCap -> session.resolveCapPlaceAnyway(duration, null)
@@ -428,7 +458,7 @@ class ProjectViewModel : ViewModel(), PadInputListener {
 		setAutoPlay(presses, null, emptyList())
 		setAutoPlayEnabled(true)
 		notifySegmentsChanged()
-		logDebug("MIDI cuts: ${notes.size} note(s), $mapped on a pad, track ${duration}ms")
+		logDebug("MIDI cuts: ${raw.size} raw note(s) -> ${merged.size} merged, $mapped on a pad, track ${duration}ms")
 		return mapped
 	}
 
