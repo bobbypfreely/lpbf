@@ -369,6 +369,69 @@ class ProjectViewModel : ViewModel(), PadInputListener {
 		return mapped
 	}
 
+	/**
+	 * Full track + MIDI notes. Each note is a cut of the song, mapped to its pad.
+	 * Cut 1 starts at the beginning. No PCM. Playback uses the file slice.
+	 */
+	fun applyMidiCuts(
+		events: List<com.bobbypfreely.lpbf.import.LightshowEvent>,
+		bpm: Double,
+		trackDurationMs: Int,
+	): Int {
+		val duration = trackDurationMs.coerceAtLeast(1)
+		val session = MarkingSession(duration)
+		fun beatsToMs(beats: Double): Int {
+			if (bpm <= 0.0 || beats.isNaN()) return 0
+			val ms = beats * 60000.0 / bpm
+			if (ms.isNaN() || ms.isInfinite()) return 0
+			return ms.toInt().coerceIn(0, duration)
+		}
+		fun buttonFor(row: Int, col: Int) =
+			if (row in 1..8 && col in 1..8) ButtonRef(0, (8 - row).coerceIn(0, 7), (col - 1).coerceIn(0, 7)) else null
+		val notes = events
+			.filter { it.row in 1..8 && it.col in 1..8 }
+			.sortedWith(compareBy({ it.timeBeats }, { it.midiNote }))
+		var mapped = 0
+		val presses = ArrayList<com.bobbypfreely.lpbf.unipack.AutoPlayPress>()
+		val seen = HashMap<ButtonRef, Int>()
+		for (ev in notes) {
+			if (session.lastMarkMs() >= duration) break
+			val start = beatsToMs(ev.timeBeats)
+			val end = (start + beatsToMs(ev.durationBeats).coerceAtLeast(1)).coerceAtMost(duration)
+			val button = buttonFor(ev.row, ev.col)
+			if (start > session.lastMarkMs()) {
+				when (session.recordMark(start, null)) {
+					is MarkingSession.RecordResult.ExceedsCap -> session.resolveCapPlaceAnyway(start, null)
+					else -> {}
+				}
+			}
+			if (end <= session.lastMarkMs()) continue
+			when (session.recordMark(end, button)) {
+				is MarkingSession.RecordResult.ExceedsCap -> session.resolveCapPlaceAnyway(end, button)
+				else -> {}
+			}
+			if (button != null) {
+				mapped++
+				val occ = seen.getOrDefault(button, 0)
+				seen[button] = occ + 1
+				presses.add(com.bobbypfreely.lpbf.unipack.AutoPlayPress(button, start, occ))
+			}
+		}
+		if (session.lastMarkMs() < duration) {
+			when (session.recordMark(duration, null)) {
+				is MarkingSession.RecordResult.ExceedsCap -> session.resolveCapPlaceAnyway(duration, null)
+				else -> {}
+			}
+		}
+		_markingSession.value = session
+		clearPadSoundPaths()
+		setAutoPlay(presses, null, emptyList())
+		setAutoPlayEnabled(true)
+		notifySegmentsChanged()
+		logDebug("MIDI cuts: ${notes.size} note(s), $mapped on a pad, track ${duration}ms")
+		return mapped
+	}
+
 	/** Places Ableton slices in order. Each cut's button is the drum-rack pad, not the next one. */
 	fun applyAlsCuts(cuts: List<com.bobbypfreely.lpbf.waveform.AlsReader.LaidCut>): Int {
 		val session = _markingSession.value ?: return 0
