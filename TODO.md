@@ -1,0 +1,10 @@
+-stop anr when keyled tab opens
+-that out flight wall 
+-fix LEDs only lighting up during autoplay 
+-separate each section into it's own part of the app so it's not called upon until needed freeing up memory (track editing/mapping/lights/library/playback everything or something like that)
+-put all collected LED sequences in a library only loaded when importing instead of when app opens 
+-figure out why als files are being so stubborn and not following directions
+-make everything look and feel natural less boxy 
+-get the courage to upload after deciding if Google or GitHub or Discord will host the app
+-get some social skills and actually collaborate or at least toss some ideas at people and see what bounces back
+-stop talking to myself like I'm my own assistant..... wip
