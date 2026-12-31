@@ -391,55 +391,43 @@ class ProjectViewModel : ViewModel(), PadInputListener {
 
 		data class Note(val start: Int, val end: Int, val button: ButtonRef, val velocity: Int, val x: Int, val y: Int)
 
-		val notes = events.mapNotNull { ev ->
-			val button = buttonFor(ev.row, ev.col) ?: return@mapNotNull null
-			val start = beatsToMs(ev.timeBeats)
-			val end = (start + beatsToMs(ev.durationBeats).coerceAtLeast(50)).coerceAtMost(duration)
-			Note(start, end, button, ev.velocity.coerceIn(1, 127), button.x, button.y)
-		}.sortedBy { it.start }
+		// Each MIDI file (trackName) is one pad. Notes inside the file are that pad's lightshow.
+		val byFile = events.groupBy { it.trackName }
+		val pads = byFile.mapNotNull { (fileName, fileEvents) ->
+			val notes = fileEvents.mapNotNull { ev ->
+				val button = buttonFor(ev.row, ev.col) ?: return@mapNotNull null
+				val start = beatsToMs(ev.timeBeats)
+				val end = (start + beatsToMs(ev.durationBeats).coerceAtLeast(50)).coerceAtMost(duration)
+				Note(start, end, button, ev.velocity.coerceIn(1, 127), button.x, button.y)
+			}
+			if (notes.isEmpty()) return@mapNotNull null
+			// The pad this file controls is the most common note in the file.
+			val pad = notes.groupingBy { it.button }.eachCount().maxByOrNull { it.value }?.key
+				?: notes.first().button
+			val start = notes.minOf { it.start }
+			val end = notes.maxOf { it.end }.coerceAtMost(duration)
+			Triple(fileName, pad, notes.filter { it.button == pad }.ifEmpty { notes } to (start to end))
+		}.sortedBy { it.third.second.first }
 
-		if (notes.isEmpty()) {
-			logDebug("MIDI cuts: no mappable notes")
+		if (pads.isEmpty()) {
+			logDebug("MIDI cuts: no mappable files")
 			return 0
 		}
-
-		// Group notes that start within 120ms into one clip hit.
-		// Clip boundaries come from the lightshow, not arbitrary windows.
-		val hits = mutableListOf<MutableList<Note>>()
-		for (n in notes) {
-			if (hits.isEmpty() || n.start > hits.last().first().start + 120) {
-				hits.add(mutableListOf(n))
-			} else {
-				hits.last().add(n)
-			}
-		}
-
-		// Each hit becomes one cut that lasts until the next hit (or note end).
-		val cuts = mutableListOf<Triple<Int, Int, List<Note>>>()
-		for (i in hits.indices) {
-			val hit = hits[i]
-			val start = hit.first().start
-			val nextStart = if (i + 1 < hits.size) hits[i + 1].first().start else duration
-			val naturalEnd = hit.maxOf { it.end }
-			val end = maxOf(naturalEnd, start + 1).coerceAtMost(nextStart).coerceAtMost(duration)
-			if (end > start) cuts.add(Triple(start, end, hit))
-		}
-
-		// Cap so a dense lightshow doesn't flood the timeline.
-		val limited = if (cuts.size > 64) cuts.take(64) else cuts
 
 		var mapped = 0
 		val presses = ArrayList<com.bobbypfreely.lpbf.unipack.AutoPlayPress>()
 		val seen = HashMap<ButtonRef, Int>()
 
-		if (limited.isNotEmpty() && limited.first().first > 0) {
-			when (session.recordMark(limited.first().first, null)) {
-				is MarkingSession.RecordResult.ExceedsCap -> session.resolveCapPlaceAnyway(limited.first().first, null)
+		if (pads.first().third.second.first > 0) {
+			when (session.recordMark(pads.first().third.second.first, null)) {
+				is MarkingSession.RecordResult.ExceedsCap -> session.resolveCapPlaceAnyway(pads.first().third.second.first, null)
 				else -> {}
 			}
 		}
 
-		for ((start, end, hit) in limited) {
+		for ((fileName, pad, pair) in pads) {
+			val (notes, range) = pair
+			val (start, end) = range
 			if (session.lastMarkMs() >= duration) break
 			if (start > session.lastMarkMs()) {
 				when (session.recordMark(start, null)) {
@@ -447,11 +435,10 @@ class ProjectViewModel : ViewModel(), PadInputListener {
 					else -> {}
 				}
 			}
-			val primary = hit.maxByOrNull { it.velocity }?.button ?: hit.first().button
 			val cutEnd = end.coerceAtMost(duration).coerceAtLeast(session.lastMarkMs() + 1)
 			if (cutEnd <= session.lastMarkMs()) continue
-			val result = when (val r = session.recordMark(cutEnd, primary)) {
-				is MarkingSession.RecordResult.ExceedsCap -> session.resolveCapPlaceAnyway(cutEnd, primary)
+			val result = when (val r = session.recordMark(cutEnd, pad)) {
+				is MarkingSession.RecordResult.ExceedsCap -> session.resolveCapPlaceAnyway(cutEnd, pad)
 				else -> r
 			}
 			val segIndex = when (result) {
@@ -459,23 +446,23 @@ class ProjectViewModel : ViewModel(), PadInputListener {
 				else -> session.segmentCount - 1
 			}
 
-			// Build a light pattern from the notes in this hit, normalized to the cut.
+			// Light pattern from every note in this file, normalized to the clip.
 			val cutLen = (cutEnd - start).coerceAtLeast(1)
 			val frames = mutableListOf<com.bobbypfreely.lpbf.lightshow.Keyframe>()
-			for (n in hit) {
+			for (n in notes) {
 				val on = ((n.start - start).toFloat() / cutLen).coerceIn(0f, 1f)
 				val off = ((n.end - start).toFloat() / cutLen).coerceIn(on, 1f)
 				frames.add(com.bobbypfreely.lpbf.lightshow.Keyframe(on, n.x, n.y, true, n.velocity))
 				if (off > on) frames.add(com.bobbypfreely.lpbf.lightshow.Keyframe(off, n.x, n.y, false, 1))
 			}
 			if (frames.isNotEmpty() && segIndex >= 0) {
-				session.assignPattern(segIndex, com.bobbypfreely.lpbf.lightshow.Pattern("als", frames))
+				session.assignPattern(segIndex, com.bobbypfreely.lpbf.lightshow.Pattern(fileName, frames))
 			}
 
 			mapped++
-			val occ = seen.getOrDefault(primary, 0)
-			seen[primary] = occ + 1
-			presses.add(com.bobbypfreely.lpbf.unipack.AutoPlayPress(primary, start, occ))
+			val occ = seen.getOrDefault(pad, 0)
+			seen[pad] = occ + 1
+			presses.add(com.bobbypfreely.lpbf.unipack.AutoPlayPress(pad, start, occ))
 		}
 
 		if (session.lastMarkMs() < duration) {
@@ -489,8 +476,7 @@ class ProjectViewModel : ViewModel(), PadInputListener {
 		setAutoPlay(presses, null, emptyList())
 		setAutoPlayEnabled(true)
 		notifySegmentsChanged()
-		val uniquePads = notes.map { it.button }.distinct().size
-		logDebug("Lightshow cuts: ${notes.size} notes, $uniquePads pads -> ${limited.size} clips, $mapped mapped, track ${duration}ms")
+		logDebug("Lightshow files: ${pads.size} mid file(s) -> $mapped pads, track ${duration}ms")
 		return mapped
 	}
 
