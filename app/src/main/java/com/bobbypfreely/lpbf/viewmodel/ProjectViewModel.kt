@@ -389,67 +389,57 @@ class ProjectViewModel : ViewModel(), PadInputListener {
 		fun buttonFor(row: Int, col: Int) =
 			if (row in 1..8 && col in 1..8) ButtonRef(0, (8 - row).coerceIn(0, 7), (col - 1).coerceIn(0, 7)) else null
 
+		data class Note(val start: Int, val end: Int, val button: ButtonRef, val velocity: Int, val x: Int, val y: Int)
+
 		val notes = events.mapNotNull { ev ->
 			val button = buttonFor(ev.row, ev.col) ?: return@mapNotNull null
 			val start = beatsToMs(ev.timeBeats)
-			start to button
-		}.sortedBy { it.first }
+			val end = (start + beatsToMs(ev.durationBeats).coerceAtLeast(50)).coerceAtMost(duration)
+			Note(start, end, button, ev.velocity.coerceIn(1, 127), button.x, button.y)
+		}.sortedBy { it.start }
 
 		if (notes.isEmpty()) {
 			logDebug("MIDI cuts: no mappable notes")
 			return 0
 		}
 
-		// Bucket notes into ~2s windows. Each window becomes one cut assigned to the most-used pad in that window.
-		// Caps total cuts so lightshows don't explode into thousands of micro-slices.
-		val windowMs = 2000
-		val buckets = LinkedHashMap<Int, MutableMap<ButtonRef, Int>>()
-		for ((start, button) in notes) {
-			val key = start / windowMs
-			val counts = buckets.getOrPut(key) { mutableMapOf() }
-			counts[button] = (counts[button] ?: 0) + 1
-		}
-
-		val segments = buckets.entries
-			.sortedBy { it.key }
-			.map { (key, counts) ->
-				val pad = counts.maxByOrNull { it.value }?.key ?: return@map null
-				val start = key * windowMs
-				val end = ((key + 1) * windowMs).coerceAtMost(duration)
-				Triple(start, end, pad)
-			}
-			.filterNotNull()
-
-		// Merge adjacent windows that picked the same pad.
-		val merged = mutableListOf<Triple<Int, Int, ButtonRef>>()
-		for (seg in segments) {
-			if (merged.isEmpty()) {
-				merged.add(seg)
-				continue
-			}
-			val last = merged.last()
-			if (last.third == seg.third && seg.first <= last.second + 500) {
-				merged[merged.lastIndex] = Triple(last.first, maxOf(last.second, seg.second), last.third)
+		// Group notes that start within 120ms into one clip hit.
+		// Clip boundaries come from the lightshow, not arbitrary windows.
+		val hits = mutableListOf<MutableList<Note>>()
+		for (n in notes) {
+			if (hits.isEmpty() || n.start > hits.last().first().start + 120) {
+				hits.add(mutableListOf(n))
 			} else {
-				merged.add(seg)
+				hits.last().add(n)
 			}
 		}
 
-		// Cap at 48 cuts so the timeline stays usable.
-		val cuts = if (merged.size > 48) merged.take(48) else merged
+		// Each hit becomes one cut that lasts until the next hit (or note end).
+		val cuts = mutableListOf<Triple<Int, Int, List<Note>>>()
+		for (i in hits.indices) {
+			val hit = hits[i]
+			val start = hit.first().start
+			val nextStart = if (i + 1 < hits.size) hits[i + 1].first().start else duration
+			val naturalEnd = hit.maxOf { it.end }
+			val end = maxOf(naturalEnd, start + 1).coerceAtMost(nextStart).coerceAtMost(duration)
+			if (end > start) cuts.add(Triple(start, end, hit))
+		}
+
+		// Cap so a dense lightshow doesn't flood the timeline.
+		val limited = if (cuts.size > 64) cuts.take(64) else cuts
 
 		var mapped = 0
 		val presses = ArrayList<com.bobbypfreely.lpbf.unipack.AutoPlayPress>()
 		val seen = HashMap<ButtonRef, Int>()
 
-		if (cuts.isNotEmpty() && cuts.first().first > 0) {
-			when (session.recordMark(cuts.first().first, null)) {
-				is MarkingSession.RecordResult.ExceedsCap -> session.resolveCapPlaceAnyway(cuts.first().first, null)
+		if (limited.isNotEmpty() && limited.first().first > 0) {
+			when (session.recordMark(limited.first().first, null)) {
+				is MarkingSession.RecordResult.ExceedsCap -> session.resolveCapPlaceAnyway(limited.first().first, null)
 				else -> {}
 			}
 		}
 
-		for ((start, end, button) in cuts) {
+		for ((start, end, hit) in limited) {
 			if (session.lastMarkMs() >= duration) break
 			if (start > session.lastMarkMs()) {
 				when (session.recordMark(start, null)) {
@@ -457,16 +447,35 @@ class ProjectViewModel : ViewModel(), PadInputListener {
 					else -> {}
 				}
 			}
+			val primary = hit.maxByOrNull { it.velocity }?.button ?: hit.first().button
 			val cutEnd = end.coerceAtMost(duration).coerceAtLeast(session.lastMarkMs() + 1)
 			if (cutEnd <= session.lastMarkMs()) continue
-			when (session.recordMark(cutEnd, button)) {
-				is MarkingSession.RecordResult.ExceedsCap -> session.resolveCapPlaceAnyway(cutEnd, button)
-				else -> {}
+			val result = when (val r = session.recordMark(cutEnd, primary)) {
+				is MarkingSession.RecordResult.ExceedsCap -> session.resolveCapPlaceAnyway(cutEnd, primary)
+				else -> r
 			}
+			val segIndex = when (result) {
+				is MarkingSession.RecordResult.Committed -> result.segmentIndex
+				else -> session.segmentCount - 1
+			}
+
+			// Build a light pattern from the notes in this hit, normalized to the cut.
+			val cutLen = (cutEnd - start).coerceAtLeast(1)
+			val frames = mutableListOf<com.bobbypfreely.lpbf.lightshow.Keyframe>()
+			for (n in hit) {
+				val on = ((n.start - start).toFloat() / cutLen).coerceIn(0f, 1f)
+				val off = ((n.end - start).toFloat() / cutLen).coerceIn(on, 1f)
+				frames.add(com.bobbypfreely.lpbf.lightshow.Keyframe(on, n.x, n.y, true, n.velocity))
+				if (off > on) frames.add(com.bobbypfreely.lpbf.lightshow.Keyframe(off, n.x, n.y, false, 1))
+			}
+			if (frames.isNotEmpty() && segIndex >= 0) {
+				session.assignPattern(segIndex, com.bobbypfreely.lpbf.lightshow.Pattern("als", frames))
+			}
+
 			mapped++
-			val occ = seen.getOrDefault(button, 0)
-			seen[button] = occ + 1
-			presses.add(com.bobbypfreely.lpbf.unipack.AutoPlayPress(button, start, occ))
+			val occ = seen.getOrDefault(primary, 0)
+			seen[primary] = occ + 1
+			presses.add(com.bobbypfreely.lpbf.unipack.AutoPlayPress(primary, start, occ))
 		}
 
 		if (session.lastMarkMs() < duration) {
@@ -480,8 +489,8 @@ class ProjectViewModel : ViewModel(), PadInputListener {
 		setAutoPlay(presses, null, emptyList())
 		setAutoPlayEnabled(true)
 		notifySegmentsChanged()
-		val uniquePads = notes.map { it.second }.distinct().size
-		logDebug("MIDI cuts: ${notes.size} notes, $uniquePads pads -> ${cuts.size} segments, $mapped mapped, track ${duration}ms")
+		val uniquePads = notes.map { it.button }.distinct().size
+		logDebug("Lightshow cuts: ${notes.size} notes, $uniquePads pads -> ${limited.size} clips, $mapped mapped, track ${duration}ms")
 		return mapped
 	}
 

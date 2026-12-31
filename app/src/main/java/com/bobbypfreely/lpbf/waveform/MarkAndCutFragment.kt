@@ -675,7 +675,7 @@ private fun importDir(context: android.content.Context): java.io.File =
 					val uniquePads = events.map { it.row to it.col }.distinct().size
 					val audioNote = if (mainAudioPath != null) " track ${mainFile?.name}" else " NO TRACK"
 					val midiNote = if (midNotes.isNotEmpty()) " | ${midFiles.size} mid, ${midNotes.size} notes, $uniquePads pads" else " | ALS notes, $uniquePads pads"
-					statusText.text = "Ableton: $mapped cuts$audioNote$midiNote @ ${bpm.toInt()} BPM"
+					statusText.text = "Ableton: $mapped lightshow clips$audioNote$midiNote @ ${bpm.toInt()} BPM"
 					viewModel.logDebug("Ableton import: bpm=$bpm duration=$trackDurationMs events=${events.size} uniquePads=$uniquePads mapped=$mapped")
 				}
 			} catch (e: Exception) {
