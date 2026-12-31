@@ -636,7 +636,7 @@ private fun importDir(context: android.content.Context): java.io.File =
 				val bpm = alsRead.bpm
 				val mainFile = alsRead.audioFile?.takeIf { it.isFile }
 				val mainAudioPath = mainFile?.absolutePath
-				val trackDurationMs = durationMsOf(mainAudioPath).coerceAtLeast(1)
+				val trackDurationMs = if (mainAudioPath != null) durationMsOf(mainAudioPath).coerceAtLeast(1) else 60_000
 
 				// Prefer external .mid files next to the project for note events.
 				val midFiles = com.bobbypfreely.lpbf.import.StandardMidiFileParser.findMidiFilesNearAls(alsFile)

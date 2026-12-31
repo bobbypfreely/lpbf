@@ -846,12 +846,29 @@ class ProjectViewModel : ViewModel(), PadInputListener {
 	private val lightshowCycleIndex = HashMap<ButtonRef, Int>()
 
 	private fun selectLightshowPad(x: Int, y: Int) {
-		val session = _markingSession.value ?: return
+		var session = _markingSession.value
 		val button = ButtonRef(chain = _currentChain.value ?: 0, x = x, y = y)
-		val matches = session.segments().withIndex().filter { it.value.button == button }
+
+		// Allow lights on any pad, even when no audio cut exists yet (MIDI-first).
+		if (session == null) {
+			session = MarkingSession(60_000)
+			_markingSession.value = session
+		}
+		var matches = session.segments().withIndex().filter { it.value.button == button }
 		if (matches.isEmpty()) {
-			logDebug("Lightshow pad ($x,$y): nothing mapped here yet")
-			return
+			// Create a short placeholder cut so lights can be edited without audio.
+			val end = (session.lastMarkMs() + 1000).coerceAtMost(60_000)
+			when (session.recordMark(end, button)) {
+				is MarkingSession.RecordResult.ExceedsCap -> session.resolveCapPlaceAnyway(end, button)
+				else -> {}
+			}
+			notifySegmentsChanged()
+			matches = session.segments().withIndex().filter { it.value.button == button }
+			if (matches.isEmpty()) {
+				logDebug("Lightshow pad ($x,$y): could not create placeholder")
+				return
+			}
+			logDebug("Lightshow pad ($x,$y): created placeholder cut (no audio yet)")
 		}
 		val cycle = lightshowCycleIndex.getOrDefault(button, 0) % matches.size
 		lightshowCycleIndex[button] = cycle + 1
