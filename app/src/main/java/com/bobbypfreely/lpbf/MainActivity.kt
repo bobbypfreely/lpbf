@@ -262,6 +262,10 @@ class MainActivity : AppCompatActivity() {
 				if (req.pattern == null && req.x >= 0 && req.y >= 0) {
 					val flash = if (req.stackTotal > 1) "${req.stackIndex + 1}/${req.stackTotal}" else null
 					launchpadGrid.setPadLit(req.x, req.y, 0xFF00ADB5.toInt(), flash)
+					// Mirror the virtual flash on the physical Launchpad (was virtual-only,
+					// so manual Play never lit hardware -- only AutoPlay did).
+					sendHardwarePadLed(req.x, req.y, velocity = 45)
+					launchpadGrid.postDelayed({ sendHardwarePadLed(req.x, req.y, velocity = 0) }, 220)
 					launchpadGrid.postDelayed({ if (!lightsPlaying) refreshSideLists() }, 220)
 				}
 				// Drum rack test: play the pad's own sample when one was mapped.
@@ -272,9 +276,21 @@ class MainActivity : AppCompatActivity() {
 					)
 				} else null
 				if (discrete != null && ::harness.isInitialized) {
-					try { harness.fireFile(discrete) } catch (e: Exception) {
+					var fired = false
+					try { harness.fireFile(discrete); fired = true } catch (e: Exception) {
 						android.util.Log.e("MainActivity", "drum sample failed", e)
 						playPadPreview(req.startMs, req.endMs, req.pattern)
+					}
+					// fireFile() is sound-only -- LpbfHarness.fireFile never touches lights.
+					// Drive the pattern on hardware here, mirroring fireAutoPlayOn().
+					// (The catch/else paths go through playPadPreview -> harness.fire,
+					// which already calls lights.play, so only do it when fired.)
+					if (fired && req.pattern != null) {
+						try {
+							harness.lights.play(req.pattern, (req.endMs - req.startMs).coerceAtLeast(1))
+						} catch (e: Exception) {
+							android.util.Log.w("MainActivity", "manual PLAY lights.play failed", e)
+						}
 					}
 				} else {
 					playPadPreview(req.startMs, req.endMs, req.pattern)
