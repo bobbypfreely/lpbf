@@ -11,6 +11,9 @@ import android.widget.TextView
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.activityViewModels
 import com.bobbypfreely.lpbf.R
+import com.bobbypfreely.lpbf.lightshow.FlightWallBridge
+import com.bobbypfreely.lpbf.midi.LedEchoGuard
+import com.bobbypfreely.lpbf.midi.MidiConnection
 import com.bobbypfreely.lpbf.viewmodel.ProjectViewModel
 import com.bobbypfreely.lpbf.waveform.ExoPlaybackController
 
@@ -86,6 +89,9 @@ class PlaceFragment : Fragment(R.layout.fragment_place) {
 		super.onPause()
 		viewModel.isPlaceTabActive = false
 		previewStopHandler.removeCallbacksAndMessages(null)
+		// Scheduled off-events were just cancelled -- don't leave pads stuck lit.
+		try { MidiConnection.driver.sendClearLed() } catch (_: Exception) { }
+		try { FlightWallBridge.clear() } catch (_: Exception) { }
 		previewController?.release()
 		previewController = null
 	}
@@ -159,8 +165,17 @@ class PlaceFragment : Fragment(R.layout.fragment_place) {
 				if (kf.on) {
 					val color = kf.color ?: velocityToColor(kf.velocity)
 					grid.setPadLit(kf.x, kf.y, color)
+					// Mirror on the physical Launchpad -- virtual-only updates meant
+					// Play mode lit the screen but never the hardware.
+					val vel = kf.velocity.coerceIn(1, 127)
+					LedEchoGuard.mark(kf.x, kf.y)
+					try { MidiConnection.driver.sendPadLed(kf.x, kf.y, vel) } catch (_: Exception) { }
+					FlightWallBridge.sendPadVelocity(kf.x, kf.y, vel)
 				} else {
 					grid.clearPad(kf.x, kf.y)
+					LedEchoGuard.mark(kf.x, kf.y)
+					try { MidiConnection.driver.sendPadLed(kf.x, kf.y, 0) } catch (_: Exception) { }
+					FlightWallBridge.sendPadVelocity(kf.x, kf.y, 0)
 				}
 			}, delayMs)
 		}
